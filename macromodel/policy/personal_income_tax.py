@@ -138,10 +138,7 @@ class PersonalIncomeTax(ABC):
             individuals_taxable_income_unemployment[i] = individuals.ts.current("income_from_unemployment_benefits")[i]
 
             # caclulate rental income (assuming it is split between all adult residents)
-            # NOTE: evidence suggests "income_rental" isn't functioning properly 
-            # - "income_rental" is always zero 
-            #   WHILE self.households.ts.current("rent")[self.households.states["Tenure Status of the Main Residence"] == 3].sum()
-            #   is > 0
+            # NOTE: housing market isn't functioning properly
             individuals_taxable_income_rental[i] = 0
             if individuals.states["Corresponding Household ID"][i] != 0:       # check if belongs to a hh
                 hh_id = individuals.states["Corresponding Household ID"][i]    # identify which hh it belongs to
@@ -603,7 +600,7 @@ class PersonalIncomeTax(ABC):
                 print(f"hh age {individuals.states["Age"][hh_list]}")
                 print(f"hh income {annual_taxable_income_unscaled[hh_list]}")
 
-        # TODO: implement data readers etc before uncommenting (https://fincsp.atlassian.net/browse/FREDA-352)
+        # TODO: implement data readers etc before uncommenting
         # if "Renter Amount" in self.refundable_credits:
         #     amount = self.refundable_credits["Renter Amount"].amount
         #     top = self.refundable_credits["Renter Amount"].top

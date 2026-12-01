@@ -1042,10 +1042,10 @@ class Firms(Agent):
             from macromodel.policy.personal_income_tax import ProgressiveRate
             from macromodel.policy.personal_income_tax import FlatRate
 
-            rate_flat = [(float('inf'), 0.09)]                  # TODO: update to load
-            scale = 1000                                        # TODO: update to load
+            rate_flat = [(float('inf'), 0.09)]
+            scale = 1000
 
-            personal_income_tax_flat = FlatRate(rate_flat)      # TODO update to use country_configuration.rate_flat
+            personal_income_tax_flat = FlatRate(rate_flat)
             for i in range(len(individuals_personal_income_tax_owed)):
                 timestep_tax = personal_income_tax_flat.compute_individual_tax(
                     (individual_wages[i]  + individuals_personal_income_tax_owed[i])/ scale

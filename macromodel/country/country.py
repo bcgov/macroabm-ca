@@ -60,7 +60,6 @@ from macromodel.rest_of_the_world import RestOfTheWorld
 from macromodel.util.get_histogram import get_histogram
 
 from macromodel.timestep import Timestep
-# from macromodel.policy.personal_income_tax as pit     # TODO: fix to import whole package
 from macromodel.policy.personal_income_tax import PersonalIncomeTax
 from macromodel.policy.personal_income_tax import ProgressiveRate
 from macromodel.policy.personal_income_tax import FlatRate
@@ -301,6 +300,7 @@ class Country:
         )
         
         # populate individual states from /raw_data_FIN
+        # TODO: .\raw_data_FIN\donations\donation_distribution.csv needs to be built from real data (currently it is dummy)
         if (
             country_configuration.use_taxation_policies 
             and synthetic_country.donations.data is not None 
@@ -843,7 +843,6 @@ class Country:
 
         ###
         ### Calculate taxes after incomes 
-        ### (except for household employment so the changes to individuals.ts.employee_income are downstream of spending) 
         ###
         if self.use_taxation_policies:      
             # Calculate personal income taxes paid upfront from all income streams
@@ -864,7 +863,7 @@ class Country:
             # Calculate annual tax values
             annual_taxable_income = np.zeros(self.individuals.n_individuals)
             annual_personal_income_tax_paid = np.zeros(self.individuals.n_individuals)
-            if timestep.month != 10:
+            if timestep.month != 10:                                # estimate annual_personal_income_tax_paid
                 annual_personal_income_tax_paid = (
                     self.individuals.ts.current("personal_income_tax_paid") * self.personal_income_tax.increments_per_year
                 )
@@ -896,9 +895,6 @@ class Country:
                 individuals=self.individuals,
                 households=self.households,
             )
-
-            # if self.country_name == 'CAN_BC' and timestep.year == 2015:
-            #     print("got here")
 
             debug = False
             if debug:
@@ -1386,7 +1382,7 @@ class Country:
         )
         self.firms.ts.capital_inputs_stock.append(self.firms.compute_capital_inputs_stock())
         self.firms.ts.capital_inputs_stock_value.append(
-            self.firms.compute_intermediate_inputs_stock_value(
+            self.firms.compute_capital_inputs_stock_value(
                 current_good_prices=self.economy.ts.current("good_prices"),
             )
         )
