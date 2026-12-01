@@ -280,7 +280,7 @@ class CentralGovernment(Agent):
         use_taxation_policies: bool,
         individuals_personal_income_tax_paid: np.ndarray,
         firm_consumer_tax_paid: np.ndarray,
-        consumer_tax: Optional[ConsumerTax] = None,
+        tau_vat: np.ndarray,
     ) -> None:
         """Calculate all tax revenues for the current period.
 
@@ -308,7 +308,7 @@ class CentralGovernment(Agent):
             use_taxation_policies (bool): Toggle for taxation policies
             individuals_personal_income_tax_paid (np.ndarray): Amount individuals paid for personal income tax
             firm_consumer_tax_paid (np.ndarray): Amount firms paid for intermediate consumption tax
-            consumer_tax (Optional[ConsumerTax]): Consumer tax policy
+            tau_vat (np.ndarray): Value added tax rate
         """
         debug = False   # Diagnostic
         
@@ -318,12 +318,13 @@ class CentralGovernment(Agent):
         )
 
         # Household consumption taxes
-        if use_taxation_policies and consumer_tax is not None:
-            self.ts.taxes_vat.append(consumer_tax.rates * current_ind_consumption_by_good.sum(axis=0))
+        if use_taxation_policies:
+            tau_vat_factor = [x/(1.0 + x) for x in tau_vat]     # NOTE: current_ind_consumption_by_good already includes tau_vat
+            self.ts.taxes_vat.append(tau_vat_factor * current_ind_consumption_by_good.sum(axis=0))
         else:
             self.ts.taxes_vat.append([self.states["Value-added Tax"] * np.sum(current_ind_realised_cons)])
         # Firm consumption taxes
-        if use_taxation_policies and consumer_tax is not None:
+        if use_taxation_policies:
             self.ts.taxes_firm_vat.append(firm_consumer_tax_paid)
         else:
             self.ts.taxes_firm_vat.append(np.zeros_like(current_firm_production))

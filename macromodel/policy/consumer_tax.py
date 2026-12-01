@@ -11,7 +11,8 @@ class ConsumerTax():
             self, 
             rates: np.ndarray,
             scale: int, 
-            increments_per_year: int ,
+            increments_per_year: int,
+            use_PST: bool,
         ):
         """Initialize a consumer tax credit policy.
         
@@ -20,12 +21,14 @@ class ConsumerTax():
             scale (int): Scaling factor for population-based calculations
             increments_per_year (int): Timesteps per year
             rate_timeseries (pd.DataFrame): Rate timeseries for use by country.update_brackets()
+            use_PST (bool): Toggle for whether to use PST (True) or use VAT (False)
         """
 
         # self._validate_rates(rates)     # TODO: create self._validate_rates()
         self.rates = rates
         self.scale = scale
         self.increments_per_year = increments_per_year
+        self.use_PST=use_PST
         self.rates_timeseries:pd.DataFrame = None
 
     def get_rates(self) -> np.ndarray:

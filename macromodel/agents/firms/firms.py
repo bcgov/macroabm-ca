@@ -423,7 +423,6 @@ class Firms(Agent):
         self,
         current_estimated_growth: float,
         previous_average_good_prices: np.ndarray,
-        additional_goods_taxes: np.ndarray,
     ) -> None:
         """Set growth and demand estimates for firms.
 
@@ -433,12 +432,10 @@ class Firms(Agent):
         Args:
             current_estimated_growth (float): Overall estimated growth rate
             previous_average_good_prices (np.ndarray): Previous period prices
-            additional_goods_taxes (np.ndarray): Taxes on goods from policies
         """
         self.ts.estimated_growth_by_firm.append(
             self.compute_estimated_growth_by_firm(
                 previous_average_good_prices=previous_average_good_prices,
-                additional_goods_taxes=additional_goods_taxes,
             )
         )
         self.ts.estimated_demand.append(
@@ -448,7 +445,6 @@ class Firms(Agent):
     def compute_estimated_growth_by_firm(
         self,
         previous_average_good_prices: np.ndarray,
-        additional_goods_taxes: np.ndarray,
         min_growth: float = -0.2,
         max_growth: float = 0.2,
     ) -> np.ndarray:
@@ -462,7 +458,6 @@ class Firms(Agent):
 
         Args:
             previous_average_good_prices (np.ndarray): Previous period prices
-            additional_goods_taxes (np.ndarray): Taxes on goods from policies
             min_growth (float, optional): Minimum growth rate. Defaults to -0.2.
             max_growth (float, optional): Maximum growth rate. Defaults to 0.2.
 
@@ -476,7 +471,6 @@ class Firms(Agent):
         growth = self.functions["growth_estimator"].compute_growth(
             prev_average_good_prices=previous_average_good_prices,
             prev_firm_prices=self.ts.current("price"),
-            additional_goods_taxes=additional_goods_taxes,
             prev_supply=prev_supply,
             prev_demand=self.ts.current("demand"),
             current_firm_sectors=self.states["Industry"],
@@ -843,7 +837,7 @@ class Firms(Agent):
         Returns:
             np.ndarray: Net sales revenue for each firm
         """
-        return self.ts.current("price") * self.ts.current("production") - self.ts.current("taxes_paid_on_production")
+        return self.ts.current("price") * self.ts.current("real_amount_sold") - self.ts.current("taxes_paid_on_production")
 
     def compute_wages_markup(self) -> np.ndarray:
         """Calculate wage markup based on labor market tightness.
@@ -1070,7 +1064,6 @@ class Firms(Agent):
         current_estimated_ppi_inflation: np.ndarray,
         previous_average_good_prices: np.ndarray,
         ppi_during: np.ndarray,
-        additional_goods_taxes: np.ndarray,
     ) -> np.ndarray:
         """Set prices for each firm's output.
 
@@ -1086,7 +1079,6 @@ class Firms(Agent):
             current_estimated_ppi_inflation (np.ndarray): Expected PPI inflation
             previous_average_good_prices (np.ndarray): Previous period prices
             ppi_during (np.ndarray): Producer price indices
-            additional_goods_taxes (np.ndarray): Taxes on goods from policies
 
         Returns:
             np.ndarray: New prices for each firm
@@ -1112,13 +1104,12 @@ class Firms(Agent):
             ),
             ppi_during=ppi_during,
             current_time=len(self.ts.historic("price")),
-            additional_goods_taxes=additional_goods_taxes,
         )
 
     def compute_unconstrained_demand_for_intermediate_inputs(
             self, 
-            good_prices: np.ndarray, 
-            additional_goods_taxes: Optional[np.ndarray] = None,
+            good_prices: np.ndarray,
+            tau_vat_firm: np.ndarray,
         ) -> np.ndarray:
         """Calculate unconstrained demand for intermediate inputs.
 
@@ -1131,7 +1122,7 @@ class Firms(Agent):
 
         Args:
             good_prices (np.ndarray): Current prices for inputs
-            additional_goods_taxes (Optional[np.ndarray]): Taxes on goods from policies
+            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Unconstrained intermediate input demand for each firm
@@ -1145,13 +1136,12 @@ class Firms(Agent):
             initial_production=self.ts.initial("production"),
             previous_good_prices=good_prices,
             substitution_bundle_matrix=self.substitution_bundles,
-            additional_goods_taxes=additional_goods_taxes,
+            tau_vat_firm=tau_vat_firm,
         )
 
     def compute_unconstrained_demand_for_intermediate_inputs_value(
             self, 
             current_good_prices: np.ndarray,
-            additional_goods_taxes: Optional[np.ndarray] = None
         ) -> np.ndarray:
         """Calculate value of unconstrained intermediate input demand.
 
@@ -1160,23 +1150,19 @@ class Firms(Agent):
 
         Args:
             current_good_prices (np.ndarray): Current prices for inputs
-            additional_goods_taxes (Optional[np.ndarray]): Taxes on goods from policies
 
         Returns:
             np.ndarray: Value of unconstrained intermediate input demand for each firm
         """
-        if additional_goods_taxes is None:
-            additional_goods_taxes = np.zeros_like(current_good_prices)
-
         return np.matmul(
             self.ts.current("unconstrained_target_intermediate_inputs"),
-            (current_good_prices + additional_goods_taxes),
+            (current_good_prices),
         )
 
     def compute_unconstrained_demand_for_capital_inputs(
             self, 
             good_prices: np.ndarray, 
-            additional_goods_taxes: Optional[np.ndarray] = None
+            tau_vat_firm: np.ndarray,
         ) -> np.ndarray:
         """Calculate unconstrained demand for capital inputs.
 
@@ -1189,7 +1175,7 @@ class Firms(Agent):
 
         Args:
             good_prices: np.ndarray
-            additional_goods_taxes (Optional[np.ndarray]): Taxes on goods from policies
+            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Unconstrained capital input demand for each firm
@@ -1205,37 +1191,33 @@ class Firms(Agent):
             initial_production=self.ts.initial("production"),
             substitution_bundle_matrix=self.substitution_bundles,
             previous_good_prices=good_prices,
-            additional_goods_taxes=additional_goods_taxes,
+            tau_vat_firm=tau_vat_firm,
         )
 
     def compute_unconstrained_demand_for_capital_inputs_value(
             self, 
             current_good_prices: np.ndarray,
-            additional_goods_taxes: Optional[np.ndarray] = None,
         ) -> np.ndarray:
         """
         Calculate value of unconstrained capital input demand.
         
         Args:
             current_good_prices:
-            additional_goods_taxes (Optional[np.ndarray]): Taxes on goods from policies
+            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Value of unconstrained capital input demand for each firm
         """
-        if additional_goods_taxes is None:
-            additional_goods_taxes = np.zeros_like(current_good_prices)
-
         return np.matmul(
             self.ts.current("unconstrained_target_capital_inputs"),
-            (current_good_prices + additional_goods_taxes),
+            (current_good_prices),
         )
 
     def compute_target_credit(
             self, 
             estimated_growth: float, 
             estimated_inflation: float,
-            additional_goods_taxes: Optional[np.ndarray] = None,
+            tau_vat_firm: np.ndarray,
         ) -> None:
         """Calculate target borrowing levels for each firm.
 
@@ -1248,19 +1230,24 @@ class Firms(Agent):
         Args:
             estimated_growth (float): Expected real growth rate
             estimated_inflation (float): Expected inflation rate
-            additional_goods_taxes: Optional[np.ndarray] = None
-        """
-        if additional_goods_taxes is None:
-            additional_goods_taxes = np.zeros_like(self.ts.current("price"))
-        
+            tau_vat_firm (np.ndarray): Value added tax rates
+        """       
         estimated_corporate_taxes = (
             (1 + estimated_growth) * (1 + estimated_inflation) * self.ts.current("corporate_taxes_paid")
         )
+
+        estimated_consumer_taxes = ( 
+            self.ts.current("used_intermediate_inputs") 
+            * self.ts.current("price")[None, :]
+            * tau_vat_firm[None, :]
+        ).sum(axis=1)
+        
         estimated_change_in_deposits = (
-            (self.ts.current("price") + additional_goods_taxes) * self.ts.current("production")
+            self.ts.current("price") * self.ts.current("production")
             - self.ts.current("total_wage")
             - self.ts.current("labour_costs")
             - self.ts.current("taxes_paid_on_production")
+            - estimated_consumer_taxes
             - estimated_corporate_taxes
             - self.ts.current("interest_paid")
             - self.ts.current("debt_installments")
@@ -1353,6 +1340,7 @@ class Firms(Agent):
     def prepare_buying_goods(
         self,
         previous_good_prices: np.ndarray,
+        tau_vat_firm: np.ndarray,
         expected_inflation: float,
         assume_zero_growth: bool = False,
     ) -> None:
@@ -1368,6 +1356,7 @@ class Firms(Agent):
 
         Args:
             previous_good_prices (np.ndarray): Previous period prices
+            tau_vat_firm (np.ndarray): Value added tax rates
             expected_inflation (float): Expected inflation rate
             assume_zero_growth (bool, optional): Whether to assume no growth. Defaults to False.
         """
@@ -1384,6 +1373,7 @@ class Firms(Agent):
                     received_short_term_credit=self.ts.current("received_short_term_credit"),
                     previous_good_prices=previous_good_prices,
                     expected_inflation=expected_inflation,
+                    tau_vat_firm=tau_vat_firm,
                 )
             )
 
@@ -1398,13 +1388,14 @@ class Firms(Agent):
                     received_long_term_credit=self.ts.current("received_long_term_credit"),
                     previous_good_prices=previous_good_prices,
                     expected_inflation=expected_inflation,
+                    tau_vat_firm=tau_vat_firm,
                 )
             )
 
         # Setting total real amount of goods to buy
         self.set_goods_to_buy(self.ts.current("target_intermediate_inputs") + self.ts.current("target_capital_inputs"))
 
-    def prepare_selling_goods(self, additional_goods_taxes: Optional[np.ndarray] = None) -> None:
+    def prepare_selling_goods(self, tau_vat_firm: np.ndarray) -> None:
         """Prepare firms' selling plans for goods market.
 
         Sets up:
@@ -1414,13 +1405,15 @@ class Firms(Agent):
         - Maximum excess demand
 
         Args:
-            additional_goods_taxes (np.ndarray): Taxes on goods from policies
+            tau_vat_firm (np.ndarray): Value added tax rates
         """
-        if additional_goods_taxes is None:
-            additional_goods_taxes = np.zeros_like(self.ts.current("price"))
+        tau_vat_firm_factor = [1.0 + x for x in tau_vat_firm]
 
         self.set_goods_to_sell(self.ts.current("production") + self.ts.current("inventory"))
-        self.ts.price_in_usd.append(1.0 / self.exchange_rate_usd_to_lcu * (self.ts.current("price") + additional_goods_taxes))
+        self.ts.price_in_usd.append(
+            1.0 / self.exchange_rate_usd_to_lcu 
+            * (self.ts.current("price") * tau_vat_firm_factor)
+        )
         self.ts.price_offered.append(self.compute_offered_price())
         self.set_prices(self.ts.current("price_in_usd"))
         self.set_seller_industries(self.states["Industry"])
@@ -1431,7 +1424,7 @@ class Firms(Agent):
         exchange_rate_usd_to_lcu: float,
         previous_good_prices: np.ndarray,
         expected_inflation: float,
-        additional_goods_taxes: Optional[np.ndarray] = None,
+        tau_vat_firm: np.ndarray,
     ) -> None:
         """Prepare all aspects of goods market participation.
 
@@ -1444,14 +1437,15 @@ class Firms(Agent):
             exchange_rate_usd_to_lcu (float): Exchange rate USD to local currency
             previous_good_prices (np.ndarray): Previous period prices
             expected_inflation (float): Expected inflation rate
-            additional_goods_taxes (np.ndarray): Taxes on goods from policies
+            tau_vat_firm (np.ndarray): Value added tax rates
         """
         self.set_exchange_rate(exchange_rate_usd_to_lcu)
         self.prepare_buying_goods(
             previous_good_prices=previous_good_prices,
+            tau_vat_firm=tau_vat_firm,
             expected_inflation=expected_inflation,
         )
-        self.prepare_selling_goods(additional_goods_taxes=additional_goods_taxes)
+        self.prepare_selling_goods(tau_vat_firm=tau_vat_firm)
 
     def distribute_bought_goods(self) -> None:
         """Distribute purchased goods between intermediate and capital inputs.
@@ -1483,7 +1477,10 @@ class Firms(Agent):
         )
         """
 
-    def compute_gross_fixed_capital_formation(self, current_good_prices: np.ndarray) -> np.ndarray:
+    def compute_gross_fixed_capital_formation(
+            self, 
+            current_good_prices: np.ndarray,
+        ) -> np.ndarray:
         """Calculate gross fixed capital formation.
 
         Computes value of capital goods purchases at current prices.
@@ -1496,7 +1493,11 @@ class Firms(Agent):
         """
         return (self.ts.current("real_amount_bought_as_capital_goods") * current_good_prices).sum(axis=0)
 
-    def update_total_newly_bought_costs(self, current_good_prices: np.ndarray) -> None:
+    def update_total_newly_bought_costs(
+            self, 
+            current_good_prices: np.ndarray,
+            tau_vat_firm: np.ndarray,
+        ) -> None:
         """Update costs of newly purchased inputs.
 
         Allocates purchase costs between:
@@ -1506,9 +1507,19 @@ class Firms(Agent):
 
         Args:
             current_good_prices (np.ndarray): Current prices for valuation
+            tau_vat_firm (np.ndarray): Value added tax rates
         """
-        amount_ii = (self.ts.current("real_amount_bought_as_intermediate_inputs") * current_good_prices).sum(axis=1)
-        amount_cap = (self.ts.current("real_amount_bought_as_capital_goods") * current_good_prices).sum(axis=1)
+
+        tau_vat_firm_factor = [1.0 + x for x in tau_vat_firm]
+
+        amount_ii = (
+            self.ts.current("real_amount_bought_as_intermediate_inputs") 
+            * (current_good_prices * tau_vat_firm_factor)
+        ).sum(axis=1)
+        amount_cap = (
+            self.ts.current("real_amount_bought_as_capital_goods") 
+            * (current_good_prices * tau_vat_firm_factor)
+        ).sum(axis=1)
 
         # Just take fractions
         self.ts.total_intermediate_inputs_bought_costs.append(
@@ -1599,16 +1610,26 @@ class Firms(Agent):
             substitution_bundle_matrix=self.substitution_bundles,
         )
 
-    def compute_used_intermediate_inputs_costs(self, current_good_prices: np.ndarray) -> np.ndarray:
+    def compute_used_intermediate_inputs_costs(
+            self, 
+            current_good_prices: np.ndarray,
+            tau_vat_firm: np.ndarray,
+        ) -> np.ndarray:
         """Calculate cost of intermediate inputs used in production.
 
         Args:
             current_good_prices (np.ndarray): Current prices for inputs
+            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Cost of used intermediate inputs for each firm
         """
-        return (self.ts.current("used_intermediate_inputs") * current_good_prices).sum(axis=1)
+        tau_vat_firm_factor = [1.0 + x for x in tau_vat_firm]
+
+        return (
+            self.ts.current("used_intermediate_inputs") 
+            * (current_good_prices * tau_vat_firm_factor)
+        ).sum(axis=1)
 
     def compute_intermediate_inputs_stock(self) -> np.ndarray:
         """Calculate end-of-period intermediate input stocks.
@@ -1661,16 +1682,26 @@ class Firms(Agent):
             substitution_bundle_matrix=self.substitution_bundles,
         )
 
-    def compute_used_capital_inputs_costs(self, current_good_prices: np.ndarray) -> np.ndarray:
+    def compute_used_capital_inputs_costs(
+            self, 
+            current_good_prices: np.ndarray,
+            tau_vat_firm: np.ndarray,
+        ) -> np.ndarray:
         """Calculate cost of capital inputs used in production.
 
         Args:
             current_good_prices (np.ndarray): Current prices for inputs
+            tau_vat_firm: np.ndarray
 
         Returns:
             np.ndarray: Cost of used capital inputs for each firm
         """
-        return (self.ts.current("used_capital_inputs") * current_good_prices).sum(axis=1)
+        tau_vat_firm_factor = [1.0 + x for x in tau_vat_firm]
+
+        return (
+            self.ts.current("used_capital_inputs") 
+            * (current_good_prices * tau_vat_firm_factor)
+        ).sum(axis=1)
 
     def compute_expected_capital_inputs_stock_value(
         self,
@@ -1728,19 +1759,13 @@ class Firms(Agent):
         """
         return (self.ts.current("capital_inputs_stock") * current_good_prices).sum(axis=1)
 
-    def compute_total_inventory_change(self, additional_goods_taxes: Optional[np.ndarray] = None) -> np.ndarray:
+    def compute_total_inventory_change(self) -> np.ndarray:
         """Calculate nominal change in inventory value.
-        
-        Args:
-            additional_goods_taxes (np.ndarray): Taxes on goods from policies 
 
         Returns:
             np.ndarray: Change in inventory value for each firm
         """
-        if additional_goods_taxes is None:
-            additional_goods_taxes = np.zeros_like(self.ts.current("price"))
-
-        return (self.ts.current("price") + additional_goods_taxes) * (self.ts.current("inventory") - self.ts.prev("inventory"))
+        return self.ts.current("price") * (self.ts.current("inventory") - self.ts.prev("inventory"))
 
     def compute_taxes_paid_on_production(self, taxes_less_subsidies_rates: np.ndarray) -> np.ndarray:
         """Calculate taxes paid on production.
@@ -1757,24 +1782,58 @@ class Firms(Agent):
             * self.ts.current("price")
         )
 
-    def compute_consumer_taxes_paid(self, additional_goods_taxes: Optional[np.ndarray] = None) -> np.ndarray:
+    def compute_consumer_taxes_paid(
+                self,
+                use_PST: bool,
+                tau_vat_firm: np.ndarray,
+            ) -> np.ndarray:
             """Calculate consumer taxes paid on intermediate consumption.
     
             Args:
-                additional_goods_taxes (np.ndarray): Taxes on goods from policies
+                use_PST (bool): Toggle for whether to use PST (True) or use VAT (False)
+                tau_vat_firm (np.ndarray): Value added tax rates
     
             Returns:
                 np.ndarray: consumer taxes paid by each firm
             """
-            if additional_goods_taxes is None:
-                additional_goods_taxes = np.zeros_like(self.ts.current("price"))
+            debug = False
+            
+            # NOTE: used_intermediate_inputs[firm index,input index]
+            # TODO: Consider whether self.ts.used_capital_inputs_costs should be added too
+            if use_PST:
+                consumer_taxes_paid = ( 
+                        self.ts.current("used_intermediate_inputs") 
+                        * self.ts.current("price")[None, :]
+                        * tau_vat_firm[None, :]
+                    ).sum(axis=1)
+            else:   # use for modeling VAT
+                input_value = (
+                        self.ts.current("used_intermediate_inputs") 
+                        * self.ts.current("price")[None, :]
+                        * tau_vat_firm[None, :]
+                    ).sum(axis=1)
 
-            # NOTE: consumer_taxes_paid should be zero if additional_goods_taxes are zero
-            # NOTE: used_intermediate_inputs[firm index,input index] so sum over axis 1
-            consumer_taxes_paid = (
-                (self.ts.current("used_intermediate_inputs").sum(axis=1) * additional_goods_taxes)
-                # + (self.ts.current("used_capital_inputs_costs").sum(axis=1) * additional_goods_taxes)    # TODO: Consider whether self.ts.used_capital_inputs_costs should be included?
-            )
+                output_value = (
+                    self.ts.current("real_amount_sold")
+                    * self.ts.current("price") 
+                    * tau_vat_firm
+                )
+
+                # Measure the change in value of the output and input
+                consumer_taxes_paid = output_value - input_value
+
+            # NOTE: Assumes that firms that consume taxable inputs but sell non-taxable products can fully recover consumption tax costs
+            consumer_taxes_paid[tau_vat_firm == 0] = 0        
+
+            # Compare methods for calculating consumer_taxes_paid
+            if debug:
+
+                for i in range(len(consumer_taxes_paid)):
+                    a = consumer_taxes_paid[i]
+                    b = tau_vat_firm[i]
+                    print (f"consumer[{i}] {a:.3e} tax[{i}] {b:.2f}")
+                    # diff = ((a - b) / ((a + b) / 2) * 100)
+                    # print (f"consumer[{i}] {a:.3e} tax[{i}] {b:.3e} % diff {diff:.2f}")
             
             return consumer_taxes_paid
 
@@ -1798,7 +1857,6 @@ class Firms(Agent):
             - self.ts.current("used_intermediate_inputs_costs")
             - self.ts.current("used_capital_inputs_costs")
             - self.ts.current("taxes_paid_on_production")
-            - self.ts.current("consumer_tax_paid")
             - self.ts.current("interest_paid")
         )
 
@@ -2258,6 +2316,7 @@ class Firms(Agent):
 
         This method should be called after production and investment decisions
         are finalized to record the actual productivity investment made.
+
         """
         # Calculate actual productivity investment (net above replacement)
         executed_investment = self.compute_productivity_investment()
@@ -2303,7 +2362,7 @@ class Firms(Agent):
             # Simple base growth if no function configured
             return np.full_like(self.states["tfp_multiplier"], base_growth)
 
-    def update_tfp(self) -> None:
+    def update_tfp(self, ) -> None:
         """Update TFP multipliers based on computed growth rates.
 
         Computes TFP growth and updates the tfp_multiplier state variable.

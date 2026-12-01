@@ -1175,29 +1175,15 @@ class Households(Agent):
             self.ts.gas_consumption_emissions.append(disaggregated_emissions[:, 2])
             self.ts.refined_products_consumption_emissions.append(disaggregated_emissions[:, 3])
 
-        if debug:
-            tau_vat_scalar = 0.02
-            tau_vat_vector = np.zeros(np.shape(consumption_by_good)[1])
-            tau_vat_vector.fill(tau_vat_scalar)
-
-            # Method 1: Uses a vector tau_vat_vector 
-            consumption_by_good_vector = np.multiply((1.0 + tau_vat_vector), consumption_by_good)
-            consumption_vector = consumption_by_good_vector.sum(axis=1)
-            total_consumption_vector = consumption_vector.sum()
-
-            # Method 2: Original
-            consumption_scalar = consumption_by_good.sum(axis=1)
-            total_consumption_scalar = (1 + tau_vat_scalar) * consumption_scalar.sum()
-
-            if total_consumption_vector == total_consumption_scalar:
-                print("Success both methods are equivalent!")
-
-        consumption_by_good_taxed = np.multiply((1.0 + tau_vat), consumption_by_good)
-        self.ts.consumption.append(consumption_by_good_taxed.sum(axis=1))
+        
+        # NOTE: eliminated np.multiply((1.0 + tau_vat),...) because consumption_by_good already includes it
+        self.ts.consumption.append(consumption_by_good.sum(axis=1))
+        self.ts.industry_consumption.append(consumption_by_good.sum(axis=0))
         self.ts.total_consumption.append([self.ts.current("consumption").sum()])
-        hh_consumption_before_vat = consumption_by_good.sum(axis=1)
+
+        tau_vat_factor = [1.0/(1.0 + x) for x in tau_vat]
+        hh_consumption_before_vat = (tau_vat_factor * consumption_by_good).sum(axis=1)
         self.ts.total_consumption_before_vat.append([hh_consumption_before_vat.sum()])
-        self.ts.industry_consumption.append(consumption_by_good.sum(axis=0))        # TODO: update to consumption_by_good_modified if firms apply PST
 
         # Investment
         self.ts.investment.append(self.ts.current("nominal_amount_spent_in_lcu") - consumption_by_good)
@@ -1292,7 +1278,7 @@ class Households(Agent):
             self.ts.current("income")
             - self.ts.current("rent")
             - self.ts.current("nominal_amount_spent_in_lcu").sum(axis=1)
-            - tau_vat * self.ts.current("consumption_by_good")
+            # - (tau_vat * self.ts.current("consumption_by_good")).sum(axis=1)      # NOTE: already included in nominal_amount_spent_in_lcu
         )
         # New financial wealth
         new_wealth = np.maximum(0.0, net_financial_flow)
