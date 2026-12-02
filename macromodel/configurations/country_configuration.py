@@ -45,9 +45,8 @@ class CountryConfiguration(BaseModel):
 
     # Taxation
     use_taxation_policies: bool = False                         # Off by default
-    policy_type: int = 0                                        # Flag for policy type: 0 = Flat, 1 = Progressive, 2=TBD
-    simple_bracket: Optional[list[tuple[float, float]]] = None  # If set to None then country.from_pickled_country() 
-                                                                #       will use brackets from PersonalIncomeTaxReader
+
+    # Timestep
     time_unit: int = 3                                          # Demo setting: 3 months per timestep = quarterly
 
     @classmethod

@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Protocol
+from typing import Protocol, Optional
 from macromodel.timestep import Timestep
 from macromodel.agents.households.households import Households
 from macromodel.agents.individuals.individuals import Individuals
@@ -39,25 +39,118 @@ class PersonalIncomeTax(ABC):
         - Computing total tax imputed by all individual agents
     """
 
-    def __init__(self, brackets: list[tuple[float, float]], scale: int, increments_per_year: int):
+    def __init__(
+            self, 
+            brackets: list[tuple[float, float]],
+            nonrefundable_credits: dict[str, PersonalIncomeTaxCredit],
+            scale: int, 
+            increments_per_year: int,
+            bracket_timeseries: Optional[pd.DataFrame] = None,
+            nonrefundable_credit_timeseries: Optional[pd.DataFrame] = None,  
+        ):
         """Initialize abstract personal income tax policy.
         
         Attributes:
             brackets (list[tuple[float, float]]): Taxation rate as recorded as (upper income threshold, rate)
+            nonrefundable_credits (dict[str, PersonalIncomeTaxCredit]): Nonrefundable credit variables
             scale (int): Scaling factor for population-based calculations
             increments_per_year (int): Timesteps per year
-            bracket_timeseries (pd.DataFrame): Bracket timeseries for use by country.update_brackets()
-            nonrefundable_credit_timeseries (pd.DataFrame): Nonrefundable credit timeseries for use by country.update_credits()
-            nonrefundable_credits (dict(PersonalIncomeTaxCredit)): Nonrefundable credit variables
-
+            bracket_timeseries (Optional[pd.DataFrame]): Bracket timeseries for updating to new timestep
+            nonrefundable_credit_timeseries (Optional[pd.DataFrame]): Nonrefundable credit timeseries for updating to new timestep
         """
+
         self.brackets = brackets
+        self.bracket_timeseries = bracket_timeseries
+        self.nonrefundable_credits = nonrefundable_credits
+        self.nonrefundable_credit_timeseries = nonrefundable_credit_timeseries
         self.scale = scale
         self.increments_per_year = increments_per_year
-        
-        self.bracket_timeseries:pd.DataFrame = None
-        self.nonrefundable_credit_timeseries:pd.DataFrame = None
-        self.nonrefundable_credits = {}
+
+    @classmethod
+    def from_pickled_class(
+            cls,
+            country_name: str,
+            scale: int,
+            increments_per_year: int,
+            initial_year: int,
+            synthetic_brackets: Optional[pd.DataFrame],
+            sythetic_nonrefundable_credits: Optional[pd.DataFrame],
+        ) -> "PersonalIncomeTax":
+        """Create a personal income tax instance from pickled synthetic  data.
+
+        This class method initializes a personal income tax policy using pre-generated
+        synthetic data, typically used for simulation or testing purposes.
+        It handles data preprocessing and state initialization.
+
+        Args:
+            country_name: Name of the country/region
+            scale (int): Scaling factor for population-based calculations
+            increments_per_year (int): Timesteps per year
+            initial_year (int): Year of simulation initialization
+            synthetic_brackets (Optional[pd.DataFrame]): Pre-generated synthetic bracket data
+            sythetic_nonrefundable_credits (Optional[pd.DataFrame]): Pre-generated synthetic nonrefundable credit data
+
+        Returns:
+            PersonalIncomeTax: New personal income tax policy instance initialized with synthetic data
+        """
+
+        ### import bracket timeseries
+        # TODO: .\raw_data\taxation\personal_income_tax-rates_thresholds.csv 
+        #       needs to be reviewed for accuracy (LS did not compile or verify)
+        brackets_all = synthetic_brackets
+        bracket_country = brackets_all[(brackets_all['jurisdiction'] == country_name)]
+        bracket_country_year = bracket_country.loc[[initial_year]] # pass index as list ensures dataframe (not a series) returned
+
+        bracket_timeseries = bracket_country # store complete timeseries for this country 
+
+        # process bracket_country_year -> brackets
+        bracket_country_year["upper"] = bracket_country_year["upper"].map(
+            lambda x: float('inf') if isinstance(x, str) and x.strip() == "float('inf')" else float(x)
+        )
+        try:
+            brackets = [
+                (u, float(r))
+                for u, r in zip(bracket_country_year["upper"], bracket_country_year["rate"])
+            ]
+        except (ValueError, TypeError) as e:
+            raise ValueError(f"synthetic_brackets: Error converting values: {e}")
+
+        ### import credit policies
+        # TODO: .\raw_data\taxation\personal_income_taxpersonal_income_tax-non_refundable_tax_credits.csv 
+        #       needs to be reviewed for accuracy (LS did not compile or verify) - especially "Dependant Amount" values
+        credits_all = sythetic_nonrefundable_credits
+        credits_country = credits_all[(credits_all['jurisdiction'] == country_name)]
+        credits_country_year = credits_country.loc[[initial_year]] # pass index as list ensures dataframe (not a series) returned 
+
+        nonrefundable_credit_timeseries = credits_country # store complete timeseries for this country
+
+        # NOTE: storing as dict allows the credit types to change year to year 
+        #       (ie credit types can be introduced/removed part way through simulation)
+        # NOTE: PersonalIncomeTax.compute_individual_nonrefundable_credits() needs to be updated to process new credits
+        #       beyond "Age Amount", "Dependant Amount", "Personal Amount", and "Spousal Amount"
+        credit_list = credits_country_year['credit'].values     # store credit types 
+
+        nonrefundable_credits = {}
+        for credit in credit_list:
+            credit_data = credits_country_year.loc[credits_country_year['credit'] == credit]
+
+            nonrefundable_credits[credit] = PersonalIncomeTaxCredit(
+                amount = credit_data.amount.values[0], 
+                top = credit_data.top.values[0], 
+                rate = credit_data.rate.values[0], 
+                clawback = credit_data.clawback.values[0], 
+                clawback_rate = credit_data.clawback_rate.values[0], 
+                indexed = credit_data.indexed.values[0],
+            )
+
+        return cls(
+            brackets,
+            nonrefundable_credits, 
+            scale,
+            increments_per_year,
+            bracket_timeseries,
+            nonrefundable_credit_timeseries,
+        )
 
     @abstractmethod
     def compute_individual_tax(self, taxable_income: float) -> float:
@@ -111,8 +204,8 @@ class PersonalIncomeTax(ABC):
         """Calculate taxable income for all indiviudal agents for one timestep
         
         Attributes:
-            individuals (Individuals): agent    TODO replace with np.array for each attribute used
-            households (Households): agent      TODO replace with np.array for each attribute used
+            individuals (Individuals): agent    TODO: replace with np.array for each attribute used
+            households (Households): agent      TODO: replace with np.array for each attribute used
         """                   
 
         debug_individuals = False
@@ -195,8 +288,8 @@ class PersonalIncomeTax(ABC):
         Attributes:
             annual_taxable_income (np.ndarray): Projected (or actual) annual individual taxable incomes
             annual_personal_income_tax_paid (np.ndarray): Projected (or actual) annual individual personal income tax paid
-            individuals (Individuals): agent    TODO replace with np.array for each attribute used
-            households (Households): agent      TODO replace with np.array for each attribute used
+            individuals (Individuals): agent    TODO: replace with np.array for each attribute used
+            households (Households): agent      TODO: replace with np.array for each attribute used
         """                   
 
         # blanks for calculation
@@ -271,8 +364,8 @@ class PersonalIncomeTax(ABC):
             index (int): individual index
             annual_tax_on_taxable_income_unscaled (float): Individual tax on taxable income (unscaled)
             annual_taxable_income_unscaled (np.ndarray): Annual individual taxable incomes (unscaled)
-            individuals (Individuals): agent    TODO replace with np.array for each attribute used
-            households (Households): agent      TODO replace with np.array for each attribute used
+            individuals (Individuals): agent    TODO: replace with np.array for each attribute used
+            households (Households): agent      TODO: replace with np.array for each attribute used
 
         Returns:
             float: Personal income tax non-refundable credits owed to an individual agent
@@ -575,8 +668,8 @@ class PersonalIncomeTax(ABC):
             index (int): individual index
             annual_tax_on_taxable_income_unscaled (float): Individual tax on taxable income (unscaled)
             annual_taxable_income_unscaled (np.ndarray): Annual individual taxable incomes (unscaled)
-            individuals (Individuals): agent    TODO replace with np.array for each attribute used
-            households (Households): agent      TODO replace with np.array for each attribute used
+            individuals (Individuals): agent    TODO: replace with np.array for each attribute used
+            households (Households): agent      TODO: replace with np.array for each attribute used
 
         Returns:
             float: Personal income tax refundable credits owed to an individual agent
@@ -668,32 +761,97 @@ class PersonalIncomeTax(ABC):
         refundable_credit_amount = renter_amount
 
         return refundable_credit_amount
-    
+
+    def iterate_policies(self, year:int) -> None:
+        """Iterate policies for a certain year.
+                    
+        Args:
+            year (int): Year
+        """
+
+        ### update brackets
+        if self.bracket_timeseries is not None:
+            bracket_timeseries_year = self.bracket_timeseries.loc[[year]] # pass index as list ensures dataframe (not a series) returned
+        else:
+            raise ValueError("self.bracket_timeseries is empty") 
+        
+        bracket_timeseries_year["upper"] = bracket_timeseries_year["upper"].map(
+            lambda x: float('inf') if isinstance(x, str) and x.strip() == "float('inf')" else float(x)
+        )
+
+        try:
+            bracket_list = [
+                (u, float(r))
+                for u, r in zip(bracket_timeseries_year["upper"], bracket_timeseries_year["rate"])
+            ]
+        except (ValueError, TypeError) as e:
+            print(f"Error converting values: {e}")
+            bracket_list = [(float('inf'), 0.09)]       # model default fall-back
+
+        # print(f"{self.country_name}: previous bracket {self.personal_income_tax.get_brackets()}")
+        self.set_brackets(bracket_list)
+        # print(f"{self.country_name}: updated bracket  {self.personal_income_tax.get_brackets()}")
+
+        ### updated non_refundable credits
+        if self.nonrefundable_credit_timeseries is not None:
+            credits_country_year = self.nonrefundable_credit_timeseries.loc[[year]] # pass index as list ensures dataframe (not a series) returned
+        else:
+            raise ValueError("self.nonrefundable_credit_timeseries is empty ")
+
+        # NOTE: storing as dict allows the credit types to change year to year 
+        #       (ie credit types can be introduced/removed part way through simulation)
+        # NOTE: PersonalIncomeTax.compute_individual_nonrefundable_credits() needs to be updated to process new credits
+        #       beyond "Age Amount", "Dependant Amount", "Personal Amount", and "Spousal Amount"
+
+        # clear existing self.nonrefundable_credits in case the credit types have changed
+        self.nonrefundable_credits = {}
+
+        # and then fill with updated elements
+        credit_list = credits_country_year['credit'].values     # store credit types
+
+        for credit in credit_list:
+            credit_data = credits_country_year.loc[credits_country_year['credit'] == credit]
+
+            self.nonrefundable_credits[credit] = PersonalIncomeTaxCredit(
+                amount = credit_data.amount.values[0], 
+                top = credit_data.top.values[0], 
+                rate = credit_data.rate.values[0], 
+                clawback = credit_data.clawback.values[0], 
+                clawback_rate = credit_data.clawback_rate.values[0], 
+                indexed = credit_data.indexed.values[0],
+            )
 
 class FlatRate(PersonalIncomeTax):
     """Flat rate income tax policy."""
-    def __init__(self, brackets: list[tuple[float, float]], scale: int, increments_per_year: int):
+    def __init__(
+            self, 
+            brackets: list[tuple[float, float]],
+            nonrefundable_credits: dict[str, PersonalIncomeTaxCredit],
+            scale: int, 
+            increments_per_year: int,
+            bracket_timeseries: Optional[pd.DataFrame] = None,
+            nonrefundable_credit_timeseries: Optional[pd.DataFrame] = None, 
+        ):
         """Initialize Flat rate income tax policy.
         
         Attributes:
             brackets (list[tuple[float, float]]): Taxation rate as recorded as (upper income threshold, rate)
                 Example [(float('inf'), 0.15)]
                 Only threshold must be float('inf')
+            nonrefundable_credits (dict[str, PersonalIncomeTaxCredit]): Nonrefundable credit variables
             scale (int): Scaling factor for population-based calculations
             increments_per_year (int): Timesteps per year
-            bracket_timeseries (pd.DataFrame): Bracket timeseries for use by country.update_brackets()
-            nonrefundable_credit_timeseries (pd.DataFrame): Nonrefundable credit timeseries for use by country.update_credits()
-            nonrefundable_credits (dict(PersonalIncomeTaxCredit)): Nonrefundable credit variables
+            bracket_timeseries (Optional[pd.DataFrame]): Bracket timeseries for updating to new timestep
+            nonrefundable_credit_timeseries (Optional[pd.DataFrame]): Nonrefundable credit timeseries for updating to new timestep
 
         """
         self._validate_brackets(brackets)
         self.brackets = brackets
+        self.bracket_timeseries = bracket_timeseries
+        self.nonrefundable_credits = nonrefundable_credits
+        self.nonrefundable_credit_timeseries = nonrefundable_credit_timeseries
         self.scale = scale
-        self.increments_per_year = increments_per_year
-
-        self.bracket_timeseries:pd.DataFrame = None
-        self.nonrefundable_credit_timeseries:pd.DataFrame = None
-        self.nonrefundable_credits = {}
+        self.increments_per_year = increments_per_year        
 
     def _validate_brackets(self, brackets: list[tuple[float, float]]) -> None:
         """Ensure brackets are valid
@@ -737,28 +895,35 @@ class FlatRate(PersonalIncomeTax):
 
 class ProgressiveRate(PersonalIncomeTax):
     """Progressive rate income tax policy with brackets."""
-    def __init__(self, brackets: list[tuple[float, float]], scale: int, increments_per_year: int):
+    def __init__(
+            self, 
+            brackets: list[tuple[float, float]],
+            nonrefundable_credits: dict[str, PersonalIncomeTaxCredit],
+            scale: int, 
+            increments_per_year: int,
+            bracket_timeseries: Optional[pd.DataFrame] = None,
+            nonrefundable_credit_timeseries: Optional[pd.DataFrame] = None,
+        ):
         """Initialize Progressive rate income tax policy.
                 
         Attributes:
             brackets (list[tuple[float, float]]): Taxation rate as recorded as (upper income threshold, rate)
                 Example [(50000, 0.1), (100000, 0.2), (float('inf'), 0.3)] 
                 Final threshold must be float('inf')
+            nonrefundable_credits (dict[str, PersonalIncomeTaxCredit]): Nonrefundable credit variables
             scale (int): Scaling factor for population-based calculations
             increments_per_year (int): Timesteps per year
-            bracket_timeseries (pd.DataFrame): Bracket timeseries for use by country.update_brackets()
-            nonrefundable_credit_timeseries (pd.DataFrame): Nonrefundable credit timeseries for use by country.update_credits()
-            nonrefundable_credits (dict(PersonalIncomeTaxCredit)): Nonrefundable credit variables 
+            bracket_timeseries (Optional[pd.DataFrame]): Bracket timeseries for updating to new timestep
+            nonrefundable_credit_timeseries (Optional[pd.DataFrame]): Nonrefundable credit timeseries for updating to new timestep
         """
 
         self._validate_brackets(brackets)
         self.brackets = brackets
+        self.bracket_timeseries = bracket_timeseries
+        self.nonrefundable_credits = nonrefundable_credits
+        self.nonrefundable_credit_timeseries = nonrefundable_credit_timeseries
         self.scale = scale
         self.increments_per_year = increments_per_year
-
-        self.bracket_timeseries:pd.DataFrame = None
-        self.nonrefundable_credit_timeseries:pd.DataFrame = None
-        self.nonrefundable_credits = {}
 
     def _validate_brackets(self, brackets: list[tuple[float, float]]) -> None:
         """Ensure brackets are valid
@@ -808,7 +973,7 @@ class ProgressiveRate(PersonalIncomeTax):
         self._validate_brackets(brackets)
         self.brackets = brackets
 
-class PersonalIncomeTaxProtocol(Protocol):
+class PersonalIncomeTaxProtocol(Protocol):      # NOTE: not currently used
     def compute_individual_tax(self, taxable_income: float) -> float: ...
     def get_brackets(self) -> list[tuple[float, float]]: ...
     def set_brackets(self, brackets: list[tuple[float, float]]) -> None: ...

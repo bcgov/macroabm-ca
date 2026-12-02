@@ -228,7 +228,6 @@ class Country:
 
         # Taxation
         self.use_taxation_policies = self.configuration.use_taxation_policies
-        self.policy_type = self.configuration.policy_type
         self.personal_income_tax = personal_income_tax
 
         # Fin data
@@ -438,81 +437,15 @@ class Country:
             scale=scale,
         )
 
-        if country_configuration.use_taxation_policies and synthetic_country.personal_income_tax_brackets is not None:
-            # import bracket timeseries
-            if country_configuration.simple_bracket is None:
-                # TODO: .\raw_data\taxation\personal_income_tax-rates_thresholds.csv 
-                #       needs to be reviewed for accuracy (LS did not compile or verify)
-                brackets_all = synthetic_country.personal_income_tax_brackets.brackets
-                bracket_country = brackets_all[(brackets_all['jurisdiction'] == country_name)]
-                bracket_country_year = bracket_country.loc[[initial_year]] # pass index as list ensures dataframe (not a series) returned 
-
-                bracket_country_year["upper"] = bracket_country_year["upper"].map(
-                    lambda x: float('inf') if isinstance(x, str) and x.strip() == "float('inf')" else float(x)
-                )
-
-                try:
-                    bracket_list = [
-                        (u, float(r))
-                        for u, r in zip(bracket_country_year["upper"], bracket_country_year["rate"])
-                    ]
-                except (ValueError, TypeError) as e:
-                    print(f"synthetic_country.personal_income_tax_brackets: Error converting values: {e}")
-                    bracket_list = country_configuration.simple_bracket
-                
-                personal_income_tax = ProgressiveRate(
-                    brackets=bracket_list,
-                    scale=scale,
-                    increments_per_year=int(12/country_configuration.time_unit),
-                )
-
-                personal_income_tax.bracket_timeseries = bracket_country # store complete timeseries for this country
-
-            else:   # set static simple brackets for testing purposes only
-                if country_configuration.policy_type == 0:
-                    personal_income_tax = FlatRate(
-                        brackets=country_configuration.simple_bracket,
-                        scale=scale,
-                        increments_per_year=int(12/country_configuration.time_unit),
-                )
-                elif country_configuration.policy_type == 1:
-                    personal_income_tax = ProgressiveRate(
-                        brackets=country_configuration.simple_bracket,
-                        scale=scale,
-                        increments_per_year=int(12/country_configuration.time_unit),
-                    )
-                else:   # if no static simle brackets and no policy_type were provided
-                    raise ValueError("simple_bracket is None and policy_type is not set.")
-
-            # import credit policies
-            if personal_income_tax is not None:
-                # TODO: .\raw_data\taxation\personal_income_taxpersonal_income_tax-non_refundable_tax_credits.csv 
-                #       needs to be reviewed for accuracy (LS did not compile or verify) - especially "Dependant Amount" values
-                credits_all = synthetic_country.personal_income_tax_nonrefundable_credits.nonrefundable_credits
-                credits_country = credits_all[(credits_all['jurisdiction'] == country_name)]
-                credits_country_year = credits_country.loc[[initial_year]] # pass index as list ensures dataframe (not a series) returned 
-
-                personal_income_tax.nonrefundable_credit_timeseries = credits_country # store complete timeseries for this country
-
-                # NOTE: storing as dict allows the credit types to change year to year 
-                #       (ie credit types can be introduced/removed part way through simulation)
-                # NOTE: PersonalIncomeTax.compute_individual_nonrefundable_credits() needs to be updated to process new credits
-                #       beyond "Age Amount", "Dependant Amount", "Personal Amount", and "Spousal Amount"
-                credit_list = credits_country_year['credit'].values     # store credit types 
-
-                for credit in credit_list:
-                    credit_data = credits_country_year.loc[credits_country_year['credit'] == credit]
-
-                    personal_income_tax.nonrefundable_credits[credit] = PersonalIncomeTaxCredit(
-                        amount = credit_data.amount.values[0], 
-                        top = credit_data.top.values[0], 
-                        rate = credit_data.rate.values[0], 
-                        clawback = credit_data.clawback.values[0], 
-                        clawback_rate = credit_data.clawback_rate.values[0], 
-                        indexed = credit_data.indexed.values[0],
-                    )
-                # credit = credit_list[2]
-                # print(f"{initial_year} {country_name} personal_income_tax.nonrefundable_credits[{credit}].amount {personal_income_tax.nonrefundable_credits[credit].amount}")
+        if country_configuration.use_taxation_policies:
+            personal_income_tax = ProgressiveRate.from_pickled_class(
+                country_name=country_name,
+                scale=scale,
+                increments_per_year=int(12/country_configuration.time_unit),
+                initial_year=initial_year,
+                synthetic_brackets=synthetic_country.personal_income_tax_brackets.brackets,
+                sythetic_nonrefundable_credits=synthetic_country.personal_income_tax_nonrefundable_credits.nonrefundable_credits,
+            )
         else:
             personal_income_tax = None
 
@@ -889,6 +822,9 @@ class Country:
             self.individuals.ts.personal_income_tax_credit_cost_donation.append(np.zeros(self.individuals.n_individuals))
 
             # Calculate taxes owed and reconcile
+            # NOTE: - Assumes that agents put aside money every timestep to cover taxes  
+            #         allowing annual_tax_owed[i] - annual_personal_income_tax_paid[i] to be assessed.
+            #       - Reconciling only annually caused larger periodic spikes in income causing behavioural issues
             self.personal_income_tax.compute_personal_income_tax_owed(
                 annual_taxable_income=annual_taxable_income,
                 annual_personal_income_tax_paid=annual_personal_income_tax_paid,
@@ -1686,73 +1622,16 @@ class Country:
         """
         return [self.firms, self.households, self.government_entities]
 
-    def update_brackets(self, year:int) -> None:
-        """Set personal income tax brackets for a certain year.
-            
-            Args:
-                year (int): Year
-            """
-        if self.personal_income_tax.bracket_timeseries is not None:
-            bracket_timeseries_year = self.personal_income_tax.bracket_timeseries.loc[[year]] # pass index as list ensures dataframe (not a series) returned
-        else:
-            raise ValueError(
-                "self.personal_income_tax.bracket_timeseries is empty ", 
-                "(self.personal_income_tax.simple_bracket is not None)."
-            ) 
-        
-        bracket_timeseries_year["upper"] = bracket_timeseries_year["upper"].map(
-            lambda x: float('inf') if isinstance(x, str) and x.strip() == "float('inf')" else float(x)
-        )
-
-        try:
-            bracket_list = [
-                (u, float(r))
-                for u, r in zip(bracket_timeseries_year["upper"], bracket_timeseries_year["rate"])
-            ]
-        except (ValueError, TypeError) as e:
-            print(f"Error converting values: {e}")
-            bracket_list = [(float('inf'), 0.09)]       # model default fall-back
-
-        # print(f"{self.country_name}: previous bracket {self.personal_income_tax.get_brackets()}")
-        self.personal_income_tax.set_brackets(bracket_list)
-        # print(f"{self.country_name}: updated bracket  {self.personal_income_tax.get_brackets()}")
-
-    def update_nonrefundable_credits(self, year:int) -> None:
-        """Set personal income tax nonrefundable credits for a certain year.
+    def iterate_policies(self, year:int) -> None:
+        """Iterate policies for a certain year.
             
         Args:
             year (int): Year
         """
 
-        credits_country = self.personal_income_tax.nonrefundable_credit_timeseries
-        credits_country_year = credits_country.loc[[year]] # pass index as list ensures dataframe (not a series) returned 
-
-        # NOTE: storing as dict allows the credit types to change year to year 
-        #       (ie credit types can be introduced/removed part way through simulation)
-        # NOTE: PersonalIncomeTax.compute_individual_nonrefundable_credits() needs to be updated to process new credits
-        #       beyond "Age Amount", "Dependant Amount", "Personal Amount", and "Spousal Amount"
-
-        # clear existing self.personal_income_tax.nonrefundable_credits in case the credit types have changed
-        self.personal_income_tax.nonrefundable_credits = {}
-
-        # and then fill with updated elements
-        credit_list = credits_country_year['credit'].values     # store credit types
-
-        for credit in credit_list:
-            credit_data = credits_country_year.loc[credits_country_year['credit'] == credit]
-
-            self.personal_income_tax.nonrefundable_credits[credit] = PersonalIncomeTaxCredit(
-                amount = credit_data.amount.values[0], 
-                top = credit_data.top.values[0], 
-                rate = credit_data.rate.values[0], 
-                clawback = credit_data.clawback.values[0], 
-                clawback_rate = credit_data.clawback_rate.values[0], 
-                indexed = credit_data.indexed.values[0],
-            )
-
-        # credit = credit_list[2]
-        # print(f"{year} {self.country_name} personal_income_tax.nonrefundable_credits[{credit}].amount {self.personal_income_tax.nonrefundable_credits[credit].amount}")
-
+        if self.use_taxation_policies:
+            self.personal_income_tax.iterate_policies(year)
+    
     def update_states_from_data(self, year:int) -> None:
         """Update individual states that rely on FIN data to the current timestep (even though the data is yearly)
             
