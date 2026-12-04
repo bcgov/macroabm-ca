@@ -252,7 +252,7 @@ class CentralGovernment(Agent):
             personal_income_tax_paid_unemployment = personal_income_tax_policy.compute_withhold(unemployment_benefits_gross)
             unemployment_benefits_net = unemployment_benefits_gross - personal_income_tax_paid_unemployment
         else:
-            personal_income_tax_paid_unemployment = 0
+            personal_income_tax_paid_unemployment = np.zeros(current_individual_activity_status.shape)
             unemployment_benefits_net = unemployment_benefits_gross
 
         return unemployment_benefits_net, personal_income_tax_paid_unemployment
@@ -274,6 +274,7 @@ class CentralGovernment(Agent):
         current_total_exports: float,
         use_taxation_policies: bool,
         individuals_personal_income_tax_paid: np.ndarray,
+        individuals_personal_income_tax_adjustment: np.ndarray,
     ) -> None:
         """Calculate all tax revenues for the current period.
 
@@ -299,6 +300,9 @@ class CentralGovernment(Agent):
             current_total_exports (float): Total exports
             use_taxation_policies (bool): Toggle for taxation policies
             individuals_personal_income_tax_paid (np.ndarray): Amount individuals paid for personal income tax
+            individuals_personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                            paid for personal income tax with amount owed
+            
         """
         debug = False   # Diagnostic
         
@@ -326,17 +330,25 @@ class CentralGovernment(Agent):
         # Taxes on exports
         self.ts.taxes_exports.append([self.states["Export Tax"] * current_total_exports])
 
-        # Total wages of employed individuals
-        # NOTE: tot_wages_employed_ind does NOT include unemployment and rental income
-        tot_wages_employed_ind = np.sum([current_ind_employee_income[current_ind_activity == ActivityStatus.EMPLOYED]])
-
         # Taxes on income
         if use_taxation_policies:
-            taxes_income_final = [
-                np.sum(individuals_personal_income_tax_paid)                
-                # NOTE: Includes employment, unemployment, and rental income (TODO: add investment)
-            ]
+            current_ind_employee_income_reconciled = (
+                current_ind_employee_income
+                - individuals_personal_income_tax_adjustment
+            )
+            individuals_personal_income_tax_paid_reconciled = (
+                        individuals_personal_income_tax_paid
+                        + individuals_personal_income_tax_adjustment
+                    )
+            tot_wages_employed_ind = np.sum([current_ind_employee_income_reconciled[current_ind_activity == ActivityStatus.EMPLOYED]])
+            
+            # NOTE: Includes employment, unemployment, and rental income (TODO: add investment)
+            taxes_income_final = [np.sum(individuals_personal_income_tax_paid_reconciled)]
         else:
+            # Total wages of employed individuals
+            # NOTE: tot_wages_employed_ind does NOT include unemployment and rental income
+            tot_wages_employed_ind = np.sum([current_ind_employee_income[current_ind_activity == ActivityStatus.EMPLOYED]])
+
             taxes_income_final = [
                 self.states["Income Tax"] * (1 - self.states["Employee Social Insurance Tax"]) * tot_wages_employed_ind
                 + self.states["Income Tax"] * current_total_rent_paid
@@ -344,6 +356,8 @@ class CentralGovernment(Agent):
             ]
 
         if debug and use_taxation_policies:
+            tot_wages_employed_ind = np.sum([current_ind_employee_income[current_ind_activity == ActivityStatus.EMPLOYED]])
+
             a = np.sum(individuals_personal_income_tax_paid)
             b = (
                 self.states["Income Tax"] * (1 - self.states["Employee Social Insurance Tax"]) * tot_wages_employed_ind

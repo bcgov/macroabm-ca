@@ -646,8 +646,7 @@ class Country:
         )
         unemployment_benefits_net, personal_income_tax_paid_unemployment = incomes_unemployement_tuple
         self.individuals.ts.income_from_unemployment_benefits.append(unemployment_benefits_net)
-        if self.use_taxation_policies:
-            self.individuals.ts.personal_income_tax_paid_unemployment.append(personal_income_tax_paid_unemployment)
+        self.individuals.ts.personal_income_tax_paid_unemployment.append(personal_income_tax_paid_unemployment)
 
         # Individual labour inputs
         self.individuals.ts.labour_inputs.append(self.individuals.compute_labour_inputs())
@@ -702,9 +701,8 @@ class Country:
         employee_income_net, employee_income_gross, personal_income_tax_paid_employment = incomes_employement_tuple
         
         self.individuals.ts.employee_income.append(employee_income_net)
-        if self.use_taxation_policies:
-            self.individuals.ts.employee_income_gross.append(employee_income_gross)
-            self.individuals.ts.personal_income_tax_paid_employment.append(personal_income_tax_paid_employment)
+        self.individuals.ts.employee_income_gross.append(employee_income_gross)
+        self.individuals.ts.personal_income_tax_paid_employment.append(personal_income_tax_paid_employment)
         
         self.individuals.ts.employee_income_histogram.append(
             get_histogram(self.individuals.ts.current("employee_income"), self.scale)
@@ -846,6 +844,25 @@ class Country:
                 percent_difference = (np.abs(a - b) / ((a + b) / 2) * 100)
                 print(f"\t\tpercent_difference: {percent_difference:.2f}%")
         else:
+            # Zero out new timeseries when taxation policies are not in use
+            self.individuals.ts.personal_income_tax_paid.append(np.zeros(self.individuals.n_individuals))
+
+            # temporary ts for credits
+            self.individuals.ts.personal_income_tax_credit_cost_personal.append(np.zeros(self.individuals.n_individuals))
+            self.individuals.ts.personal_income_tax_credit_cost_age.append(np.zeros(self.individuals.n_individuals))
+            self.individuals.ts.personal_income_tax_credit_cost_spouse.append(np.zeros(self.individuals.n_individuals))
+            self.individuals.ts.personal_income_tax_credit_cost_dependant.append(np.zeros(self.individuals.n_individuals))
+            self.individuals.ts.personal_income_tax_credit_cost_reduction.append(np.zeros(self.individuals.n_individuals))
+            self.individuals.ts.personal_income_tax_credit_cost_donation.append(np.zeros(self.individuals.n_individuals))
+            
+            # from personal_income_tax.compute_taxable_income()
+            self.individuals.ts.taxable_income.append(np.zeros(self.individuals.n_individuals))
+            self.individuals.ts.taxable_income_employment.append(np.zeros(self.individuals.n_individuals))
+            self.individuals.ts.taxable_income_unemployment.append(np.zeros(self.individuals.n_individuals))
+            self.individuals.ts.taxable_income_rental.append(np.zeros(self.individuals.n_individuals))
+
+            # from personal_income_tax.compute_personal_income_tax_owed()
+            self.individuals.ts.personal_income_tax_owed.append(np.zeros(self.individuals.n_individuals))
             self.individuals.ts.personal_income_tax_adjustment.append(np.zeros(self.individuals.n_individuals))
 
         # Reorder so that taxes are downstream of overall income calculations
@@ -869,6 +886,8 @@ class Country:
             self.households.compute_employee_income(
                 individual_income=self.individuals.ts.current("expected_income"),
                 corr_households=self.individuals.states["Corresponding Household ID"],
+                use_taxation_policies=self.use_taxation_policies,
+                individual_personal_income_tax_adjustment=self.individuals.ts.current("personal_income_tax_adjustment"),
             )
         )
         self.households.ts.expected_income.append(self.households.compute_expected_income())
@@ -1256,19 +1275,14 @@ class Country:
         # C2. WAGES AND LABOR
         self.firms.update_total_wages_paid(
             corresponding_firm=self.individuals.states["Corresponding Firm ID"],
-            individual_wages=(
-                self.individuals.ts.current("employee_income")
-                - self.individuals.ts.current("personal_income_tax_adjustment")
-            ),
+            individual_wages=self.individuals.ts.current("employee_income"),
             income_taxes=self.central_government.states["Income Tax"],
             employee_social_insurance_tax=self.central_government.states["Employee Social Insurance Tax"],
             employer_social_insurance_tax=self.central_government.states["Employer Social Insurance Tax"],
             cpi=self.economy.ts.current("cpi")[0],
             use_taxation_policies=self.use_taxation_policies,
-            individuals_personal_income_tax_paid=(
-                self.individuals.ts.current("personal_income_tax_paid")
-                + self.individuals.ts.current("personal_income_tax_adjustment")
-            ),
+            individuals_personal_income_tax_paid=self.individuals.ts.current("personal_income_tax_paid"),
+            individuals_personal_income_tax_adjustment=self.individuals.ts.current("personal_income_tax_adjustment"),
         )
 
         # C3. EMISSIONS AND INVENTORY
@@ -1388,11 +1402,10 @@ class Country:
 
         self.households.ts.income_employee.append(
             self.households.compute_employee_income(
-                individual_income=(
-                    self.individuals.ts.current("employee_income")
-                    - self.individuals.ts.current("personal_income_tax_adjustment")
-                ),
+                individual_income=self.individuals.ts.current("employee_income"),
                 corr_households=self.individuals.states["Corresponding Household ID"],
+                use_taxation_policies=self.use_taxation_policies,
+                individual_personal_income_tax_adjustment=self.individuals.ts.current("personal_income_tax_adjustment"),
             )
         )
         self.households.ts.total_income_employee.append([self.households.ts.current("income_employee").sum()])
@@ -1524,10 +1537,7 @@ class Country:
         # General government fields
         # print(f"\t{self.country_name}: Compare taxes_income")
         self.central_government.compute_taxes(
-            current_ind_employee_income=(
-                self.individuals.ts.current("employee_income")
-                - self.individuals.ts.current("personal_income_tax_adjustment")
-            ),
+            current_ind_employee_income=self.individuals.ts.current("employee_income"),
             current_total_rent_paid=self.households.ts.current("rent")[
                 self.households.states["Tenure Status of the Main Residence"] == 3
             ].sum(),
@@ -1543,10 +1553,8 @@ class Country:
             current_household_new_real_wealth=self.households.ts.current("investment"),
             current_total_exports=self.economy.ts.current("exports_before_taxes").sum(),
             use_taxation_policies=self.use_taxation_policies,
-            individuals_personal_income_tax_paid=(
-                self.individuals.ts.current("personal_income_tax_paid")
-                + self.individuals.ts.current("personal_income_tax_adjustment")
-            ),
+            individuals_personal_income_tax_paid=self.individuals.ts.current("personal_income_tax_paid"),
+            individuals_personal_income_tax_adjustment = self.individuals.ts.current("personal_income_tax_adjustment"),
         )
 
         # General government fields

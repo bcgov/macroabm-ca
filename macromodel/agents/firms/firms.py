@@ -986,6 +986,7 @@ class Firms(Agent):
         cpi: float,
         use_taxation_policies: bool,
         individuals_personal_income_tax_paid: np.ndarray,
+        individuals_personal_income_tax_adjustment: np.ndarray,
     ) -> None:
         """Update total wage payments including taxes and adjustments.
 
@@ -1004,23 +1005,37 @@ class Firms(Agent):
             cpi (float): Consumer price index
             use_taxation_policies (bool): Toggle for taxation policies
             individuals_personal_income_tax_paid (np.ndarray): Amount individuals paid for personal income tax
+            individuals_personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                paid for personal income tax with amount owed
         """
         debug = False   # Diagnostics
         
-        real_wages = np.bincount(
-            corresponding_firm[corresponding_firm >= 0],
-            weights=individual_wages[corresponding_firm >= 0],
-            minlength=self.ts.current("n_firms"),
-        )
-        
         if use_taxation_policies:   # Use new tax pipeline (pre-tax wage)
-            firm_personal_income_tax = np.bincount(
+            individual_wages_reconciled = individual_wages - individuals_personal_income_tax_adjustment
+            real_wages = np.bincount(
                 corresponding_firm[corresponding_firm >= 0],
-                weights=individuals_personal_income_tax_paid[corresponding_firm >= 0],
+                weights=individual_wages_reconciled[corresponding_firm >= 0],
                 minlength=self.ts.current("n_firms"),
             )
+
+            individuals_personal_income_tax_paid_reconciled = (
+                individuals_personal_income_tax_paid 
+                + individuals_personal_income_tax_adjustment
+            )
+            firm_personal_income_tax = np.bincount(
+                corresponding_firm[corresponding_firm >= 0],
+                weights=individuals_personal_income_tax_paid_reconciled[corresponding_firm >= 0],
+                minlength=self.ts.current("n_firms"),
+            )
+
             final_wages = cpi * (real_wages + firm_personal_income_tax)
         else:                       # Use original tax pipeline (post-tax wage)
+            real_wages = np.bincount(
+                corresponding_firm[corresponding_firm >= 0],
+                weights=individual_wages[corresponding_firm >= 0],
+                minlength=self.ts.current("n_firms"),
+            )
+
             tax = (
                 (1.0 + employer_social_insurance_tax)
                 / (1 - employee_social_insurance_tax - income_taxes * (1 - employee_social_insurance_tax))
@@ -1034,7 +1049,7 @@ class Firms(Agent):
 
             # Test equality of total income tax due and the assignment to individual firms  
             a = np.sum(firm_personal_income_tax)
-            b = np.sum(individuals_personal_income_tax_owed[corresponding_firm >= 0])
+            b = np.sum(individuals_personal_income_tax_paid_reconciled[corresponding_firm >= 0])
             # NOTE: only considers individuals assigned to firms
             print(f"Is the total income tax due and the assignment to individual firms close: {math.isclose(a, b)}")
 
@@ -1046,13 +1061,13 @@ class Firms(Agent):
             scale = 1000
 
             personal_income_tax_flat = FlatRate(rate_flat)
-            for i in range(len(individuals_personal_income_tax_owed)):
+            for i in range(len(individuals_personal_income_tax_paid_reconciled)):
                 timestep_tax = personal_income_tax_flat.compute_individual_tax(
-                    (individual_wages[i]  + individuals_personal_income_tax_owed[i])/ scale
+                    (individual_wages[i]  + individuals_personal_income_tax_paid_reconciled[i])/ scale
                     ) * scale
-                if timestep_tax != individuals_personal_income_tax_owed[i]:
+                if timestep_tax != individuals_personal_income_tax_paid_reconciled[i]:
                     print(f"Error: tax due from pre-tax wage != tax: " +
-                          f"{timestep_tax:,.2f} vs {individuals_personal_income_tax_owed[i]:,.2f}"
+                          f"{timestep_tax:,.2f} vs {individuals_personal_income_tax_paid_reconciled[i]:,.2f}"
                           )
 
             # Compare difference between methods

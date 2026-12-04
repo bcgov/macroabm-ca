@@ -374,6 +374,9 @@ class Households(Agent):
         self,
         individual_income: np.ndarray,
         corr_households: np.ndarray,
+        use_taxation_policies: bool,
+        individual_personal_income_tax_adjustment: np.ndarray,
+
     ) -> np.ndarray:
         """Calculate household income from employment.
 
@@ -382,15 +385,29 @@ class Households(Agent):
         Args:
             individual_income (np.ndarray): Income by individual
             corr_households (np.ndarray): Individual-household mapping
+            use_taxation_policies (bool): Toggle for taxation policies
+            individuals_personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                paid for personal income tax with amount owed
 
         Returns:
             np.ndarray: Employment income by household
         """
-        return np.bincount(
-            corr_households,
-            weights=individual_income,
-            minlength=self.ts.current("n_households"),
-        )
+
+        if use_taxation_policies:
+            individual_income_reconciled = individual_income - individual_personal_income_tax_adjustment
+            household_employee_income = np.bincount(
+                corr_households,
+                weights=individual_income_reconciled,
+                minlength=self.ts.current("n_households"),
+            )
+        else:
+            household_employee_income = np.bincount(
+                corr_households,
+                weights=individual_income,
+                minlength=self.ts.current("n_households"),
+            )
+
+        return household_employee_income
 
     def compute_expected_social_transfer_income(
         self,

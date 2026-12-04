@@ -54,6 +54,7 @@ class IncomeSetter(ABC):
         income_taxes: float,
         tau_firm: float,
         use_taxation_policies: bool,
+        personal_income_tax_adjustment: np.ndarray,
     ) -> np.ndarray:
         """Calculate expected future income for individuals.
 
@@ -71,6 +72,8 @@ class IncomeSetter(ABC):
             income_taxes (float): Personal income tax rate
             tau_firm (float): Corporate tax rate
             use_taxation_policies (bool): Toggle for taxation policies
+            personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                paid for personal income tax with amount owed
 
         Returns:
             np.ndarray: Expected income by individual
@@ -90,6 +93,8 @@ class IncomeSetter(ABC):
         dividend_payout_ratio: float,
         income_taxes: float,
         tau_firm: float,
+        use_taxation_policies: bool,
+        personal_income_tax_adjustment: np.ndarray,
     ) -> np.ndarray:
         """Calculate current period income for individuals.
 
@@ -105,6 +110,9 @@ class IncomeSetter(ABC):
             dividend_payout_ratio (float): Share of profits paid as dividends
             income_taxes (float): Personal income tax rate
             tau_firm (float): Corporate tax rate
+            use_taxation_policies (bool): Toggle for taxation policies
+            personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                paid for personal income tax with amount owed
 
         Returns:
             np.ndarray: Current income by individual
@@ -143,6 +151,7 @@ class DefaultIncomeSetter(IncomeSetter):
         income_taxes: float,
         tau_firm: float,
         use_taxation_policies: bool,
+        personal_income_tax_adjustment: np.ndarray,
     ) -> np.ndarray:
         """Calculate expected future income for individuals.
 
@@ -169,6 +178,8 @@ class DefaultIncomeSetter(IncomeSetter):
             income_taxes (float): Personal income tax rate
             tau_firm (float): Corporate tax rate
             use_taxation_policies (bool): Toggle for taxation policies
+            personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                paid for personal income tax with amount owed
 
         Returns:
             np.ndarray: Expected income by individual
@@ -177,7 +188,11 @@ class DefaultIncomeSetter(IncomeSetter):
 
         # Employed individuals
         emp_ind = current_individual_activity_status == ActivityStatus.EMPLOYED
-        income[emp_ind] = (1 + expected_inflation) * cpi * current_wage[emp_ind]
+        if use_taxation_policies:
+            current_wage_reconciled = current_wage - personal_income_tax_adjustment
+            income[emp_ind] = (1 + expected_inflation) * cpi * current_wage_reconciled[emp_ind]
+        else:
+            income[emp_ind] = (1 + expected_inflation) * cpi * current_wage[emp_ind]
 
         # Unemployed individuals
         unemp_ind = current_individual_activity_status == ActivityStatus.UNEMPLOYED
@@ -207,7 +222,14 @@ class DefaultIncomeSetter(IncomeSetter):
         if not use_taxation_policies:   # Use original tax pipeline
             income[bank_inv_ind] *= (1 - income_taxes)
 
-        return (1 + expected_inflation) * cpi * individual_social_benefits + income
+        # NOTE: (1 + expected_inflation) * cpi have already been applied to income (see line 192)
+        if use_taxation_policies:
+            individual_social_benefits_reconciled = individual_social_benefits - personal_income_tax_adjustment
+            expected_income = (1 + expected_inflation) * cpi * individual_social_benefits_reconciled + income
+        else:
+            expected_income = (1 + expected_inflation) * cpi * individual_social_benefits + income
+        
+        return expected_income
 
     def compute_income(
         self,
@@ -223,6 +245,7 @@ class DefaultIncomeSetter(IncomeSetter):
         income_taxes: float,
         tau_firm: float,
         use_taxation_policies: bool,
+        personal_income_tax_adjustment: np.ndarray,
     ) -> np.ndarray:
         """Calculate current period income for individuals.
 
@@ -247,6 +270,8 @@ class DefaultIncomeSetter(IncomeSetter):
             income_taxes (float): Personal income tax rate
             tau_firm (float): Corporate tax rate
             use_taxation_policies (bool): Toggle for taxation policies
+            personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                paid for personal income tax with amount owed
 
         Returns:
             np.ndarray: Current income by individual
@@ -255,7 +280,11 @@ class DefaultIncomeSetter(IncomeSetter):
 
         # Employed individuals
         emp_ind = current_individual_activity_status == ActivityStatus.EMPLOYED
-        income[emp_ind] = cpi * current_wage[emp_ind]
+        if use_taxation_policies:
+            current_wage_reconciled = current_wage - personal_income_tax_adjustment
+            income[emp_ind] = cpi * current_wage_reconciled[emp_ind]
+        else:
+            income[emp_ind] = cpi * current_wage[emp_ind]
 
         # Unemployed individuals
         unemp_ind = current_individual_activity_status == ActivityStatus.UNEMPLOYED
@@ -285,4 +314,10 @@ class DefaultIncomeSetter(IncomeSetter):
         if not use_taxation_policies:   # Use original tax pipeline
             income[bank_inv_ind] *= (1 - income_taxes)
 
-        return cpi * individual_social_benefits + income
+        # NOTE: cpi have already been applied to income (see line 285)
+        if use_taxation_policies:
+            individual_social_benefits_reconciled = individual_social_benefits - personal_income_tax_adjustment
+            computed_income = cpi * individual_social_benefits_reconciled + income
+        else:
+            computed_income = cpi * individual_social_benefits + income
+        return computed_income

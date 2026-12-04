@@ -286,14 +286,8 @@ class Individuals(Agent):
         return (
             self.functions["income"].compute_expected_income(
                 current_individual_activity_status=self.states["Activity Status"],
-                current_wage=(
-                    self.ts.current("employee_income") 
-                    - self.ts.current("personal_income_tax_adjustment")
-                ),
-                individual_social_benefits=(
-                    self.ts.current("income_from_unemployment_benefits") 
-                    - self.ts.current("personal_income_tax_adjustment")
-                ),
+                current_wage=self.ts.current("employee_income") ,
+                individual_social_benefits=self.ts.current("income_from_unemployment_benefits"),
                 expected_firm_profits=expected_firm_profits,
                 corr_invested_firms=self.states["Corresponding Invested Firm"],
                 expected_bank_profits=expected_bank_profits,
@@ -304,6 +298,7 @@ class Individuals(Agent):
                 income_taxes=income_taxes,
                 tau_firm=tau_firm,
                 use_taxation_policies=use_taxation_policies,
+                personal_income_tax_adjustment=self.ts.current("personal_income_tax_adjustment"),
             )
         ).astype(float)
 
@@ -340,14 +335,8 @@ class Individuals(Agent):
         return (
             self.functions["income"].compute_income(
                 current_individual_activity_status=self.states["Activity Status"],
-                current_wage=(
-                    self.ts.current("employee_income")
-                    - self.ts.current("personal_income_tax_adjustment")
-                ),
-                individual_social_benefits=(
-                    self.ts.current("income_from_unemployment_benefits")
-                    - self.ts.current("personal_income_tax_adjustment")
-                ),
+                current_wage=self.ts.current("employee_income"),
+                individual_social_benefits=self.ts.current("income_from_unemployment_benefits"),
                 firm_profits=firm_profits,
                 corr_invested_firms=self.states["Corresponding Invested Firm"],
                 bank_profits=bank_profits,
@@ -357,6 +346,7 @@ class Individuals(Agent):
                 income_taxes=income_taxes,
                 tau_firm=tau_firm,
                 use_taxation_policies=use_taxation_policies,
+                personal_income_tax_adjustment=self.ts.current("personal_income_tax_adjustment"),
             )
         ).astype(float)
 
