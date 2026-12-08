@@ -28,7 +28,7 @@ from macromodel.exchange_rates import ExchangeRates
 from macromodel.markets.goods_market import GoodsMarket
 from macromodel.rest_of_the_world import RestOfTheWorld
 from macromodel.timestep import Timestep
-
+from macromodel.timeseries import TimeSeries
 
 @dataclass
 class Simulation:
@@ -61,6 +61,7 @@ class Simulation:
     timestep: Timestep
     configuration: SimulationConfiguration
     initial_year: int
+    ts: TimeSeries
     aggregate_country_price_index: float = 1.0
     regional_aggregator: Optional[RegionalAggregator] = None
     prehooks: list[Callable] = field(default_factory=list)
@@ -199,6 +200,10 @@ class Simulation:
             else None
         )
 
+        ts = TimeSeries(
+            timesteps=np.array([timestep.year, timestep.month]),
+        )
+
         return cls(
             countries=countries,
             rest_of_the_world=rest_of_the_world,
@@ -207,6 +212,7 @@ class Simulation:
             timestep=timestep,
             configuration=deepcopy(simulation_configuration),
             initial_year=datawrapper.configuration.year,
+            ts=ts,
             regional_aggregator=aggregator,
         )
 
@@ -368,8 +374,9 @@ class Simulation:
         # Execute post-hooks after all metrics are updated
         self.run_posthooks(t, self.timestep.year, self.timestep.month)
 
-        # Next month
+        # Next timestep
         self.timestep.step()
+        self.ts.timesteps.append(np.array([self.timestep.year, self.timestep.month]))
 
         # Update taxation policies for new timestep
         if self.timestep.month == 1:
@@ -442,6 +449,22 @@ class Simulation:
         conf_string = self.configuration.model_dump()
         h5_file.attrs["configuration"] = str(conf_string)
 
+    def save_timesteps(self, h5_file: h5py.File) -> None:
+        """Save simulation timesteps to the HDF5 file metadata.
+
+        Args:
+            h5_file (h5py.File): Open HDF5 file to save to
+        """
+        group = h5_file.create_group("simulation")
+        name = "timesteps"
+        try:
+            ts_data = np.array(self.ts.historic(name))
+            self.ts.write_field_to_h5(ts_data, name, group)
+        except ValueError:
+            logging.error("inhomogeneous shape", group, name)
+            for i in range(len(self.ts.historic(name))):
+                logging.error(self.ts.historic(name)[i].shape)
+
     def save(self, save_dir: Path | str, file_name: str):
         """Save the complete simulation state to an HDF5 file.
 
@@ -458,6 +481,7 @@ class Simulation:
         with h5py.File(save_dir / file_name, "w") as f:
             self.save_random_seed(f)
             self.save_configuration(f)
+            self.save_timesteps(f)
             # self.exchange_rates.save_to_h5(f)
             self.rest_of_the_world.save_to_h5(f)
             self.goods_market.save_to_h5(f)
@@ -482,6 +506,7 @@ class Simulation:
         with h5py.File(save_dir / file_name, "w") as f:
             self.save_random_seed(f)
             self.save_configuration(f)
+            self.save_timesteps(f)
             # self.exchange_rates.save_to_h5(f)
             if countries is not None:
                 if 'ROW' in countries:
@@ -538,6 +563,7 @@ class Simulation:
         with h5py.File(save_dir / file_name, "w") as f:
             self.save_random_seed(f)
             self.save_configuration(f)
+            self.save_timesteps(f)
             # self.exchange_rates.save_to_h5(f)
             if countries is not None:
                 if 'ROW' in countries:
