@@ -163,12 +163,28 @@ class PersonalIncomeTax(ABC):
         pass
 
     def get_brackets(self) -> list[tuple[float, float]]:
-        """Return the taxation rate for this timestep
+        """Return the taxation brackets for this timestep
         
         Returns:
-            list[tuple[float, float]]: Taxation rate as recorded as (upper income threshold, rate)
+            list[tuple[float, float]]: Taxation bracket as recorded as (upper income threshold, rate)
         """
         return self.brackets
+
+    def get_thresholds(self) -> list[tuple[float, float]]:
+            """Return the taxation thresholds for this timestep
+            
+            Returns:
+                list[float]: Taxation thresholds
+            """
+            return np.array(self.brackets)[:,0]
+
+    def get_rates(self) -> list[tuple[float, float]]:
+                """Return the taxation rates for this timestep
+                
+                Returns:
+                    list[float]: Taxation rates
+                """
+                return np.array(self.brackets)[:,1]
 
     def compute_withhold(
             self,

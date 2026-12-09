@@ -60,6 +60,7 @@ from macromodel.rest_of_the_world import RestOfTheWorld
 from macromodel.util.get_histogram import get_histogram
 
 from macromodel.timestep import Timestep
+from macromodel.timeseries import TimeSeries
 from macromodel.policy.personal_income_tax import PersonalIncomeTax
 from macromodel.policy.personal_income_tax import ProgressiveRate
 from macromodel.policy.personal_income_tax import FlatRate
@@ -144,6 +145,7 @@ class Country:
         housing_market: HousingMarket,
         exogenous: Exogenous,
         running_multiple_countries: bool,
+        ts: TimeSeries,
         configuration: CountryConfiguration = CountryConfiguration(),
         forecasting_window: int = 60,
         assume_zero_growth: bool = False,
@@ -174,6 +176,7 @@ class Country:
             housing_market (HousingMarket): Property market
             exogenous (Exogenous): External conditions
             running_multiple_countries (bool): If True, part of multi-country sim
+            ts (Timeseries): Time series of economic variables
             configuration (CountryConfiguration): Model parameters
             forecasting_window (int): Forecast periods
             assume_zero_growth (bool): If True, assume no growth
@@ -232,6 +235,9 @@ class Country:
 
         # Fin data
         self.donation_augmentation = donation_augmentation
+
+        # Timeseries
+        self.ts = ts
 
     @classmethod
     def from_pickled_country(
@@ -449,6 +455,14 @@ class Country:
         else:
             personal_income_tax = None
 
+        if country_configuration.use_taxation_policies:
+            ts = TimeSeries(
+                personal_income_tax_thresholds=np.array(personal_income_tax.get_thresholds()),
+                personal_income_tax_rates=np.array(personal_income_tax.get_rates()),
+            )
+        else:
+            ts = None
+
         return cls(
             country_name=country_name,
             scale=scale,
@@ -468,6 +482,7 @@ class Country:
             assume_zero_growth=country_configuration.assume_zero_growth,
             assume_zero_noise=country_configuration.assume_zero_noise,
             running_multiple_countries=running_multiple_countries,
+            ts=ts,
             configuration=country_configuration,
             add_emissions=add_emissions,
             emission_factors_lcu=emission_factors_lcu,
@@ -811,7 +826,7 @@ class Country:
                         # calculate actual annual earnings
                         annual_taxable_income[i] += self.individuals.ts.taxable_income[t - s][i]  
 
-            # temporary TODO: fix for dynamic number of credits
+            # Temporary TODO: fix for dynamic number of credits
             self.individuals.ts.personal_income_tax_credit_cost_personal.append(np.zeros(self.individuals.n_individuals))
             self.individuals.ts.personal_income_tax_credit_cost_age.append(np.zeros(self.individuals.n_individuals))
             self.individuals.ts.personal_income_tax_credit_cost_spouse.append(np.zeros(self.individuals.n_individuals))
@@ -829,6 +844,10 @@ class Country:
                 individuals=self.individuals,
                 households=self.households,
             )
+
+            # Store policy timeseries    NOTE: append value must be a single element or a 1D list (ie self.personal_income_tax.get_brackets() would NOT work)
+            self.ts.personal_income_tax_thresholds.append(self.personal_income_tax.get_thresholds())
+            self.ts.personal_income_tax_rates.append(self.personal_income_tax.get_rates())
 
             debug = False
             if debug:
@@ -1791,6 +1810,17 @@ class Country:
         group = h5_file.create_group(self.country_name)
         if agent_country_subset is not None:
 
+            if 'policies' in agent_country_subset:
+                agent_agent_subset = []
+                variables_agent_subset = []
+                for j in range(len(variables_country_sunset)):  # identify pertinent variables
+                    if 'policies' == agent_country_subset[j]:
+                        agent_agent_subset.append(agent_country_subset[j])
+                        variables_agent_subset.append(variables_country_sunset[j])
+                if debug: print(f"saving {agent_agent_subset} {variables_agent_subset}")
+
+                self.ts.write_selective_nonhomogeneous_timeseries_to_h5("policies", group, variables_agent_subset)
+            
             if 'firms' in agent_country_subset:
                 agent_agent_subset = []
                 variables_agent_subset = []
@@ -1801,7 +1831,6 @@ class Country:
                 if debug: print(f"saving {agent_agent_subset} {variables_agent_subset}")
 
                 self.firms.ts.write_selective_timeseries_to_h5("firms", group, variables_agent_subset)
-                # self.firms.save_industry_firms_df(group)
 
             if 'individuals' in agent_country_subset:
                 agent_agent_subset = []
@@ -1904,6 +1933,28 @@ class Country:
             self.housing_market.save_to_h5(group)
             self.exogenous.save_to_h5(group)
 
+    def write_selective_timeseries_to_h5(self, agent_name: str, country_group: h5py.Group, variables: list[str]) -> None:
+        """Write selected time series data to an HDF5 file.
+
+        Args:
+            agent_name (str): Name of the agent (used as group name in HDF5)
+            country_group (h5py.Group): HDF5 group to write to
+            variables (list[str]): List of variables to save
+
+        Note:
+            Handles errors for inhomogeneous shapes by logging the problematic fields
+        """
+        agent_group = country_group.create_group(agent_name)
+        for field in self.get_keys():
+            if field in variables:
+                try:
+                    ts_data = np.array(self.historic(field))
+                    self.write_field_to_h5(ts_data, field, agent_group)
+                except ValueError:
+                    logging.error("inhomogeneous shape", agent_name, field)
+                    for i in range(len(self.historic(field))):
+                        logging.error(self.historic(field)[i].shape)
+    
     def shallow_output(self) -> pd.DataFrame:
         """Create summary DataFrame of key economic indicators.
 

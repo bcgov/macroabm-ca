@@ -51,6 +51,7 @@ class Simulation:
         timestep (Timestep): Current simulation timestep
         configuration (SimulationConfiguration): Simulation parameters and settings
         initial_year (int): Starting year of the simulation
+        ts (Timeseries): Time series of economic variables
         aggregate_country_price_index (float): Aggregate price index across all countries
     """
 
