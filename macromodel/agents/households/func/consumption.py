@@ -222,23 +222,49 @@ class DefaultHouseholdConsumption(HouseholdConsumption):
 
         smoothing_window = min(consumption_smoothing_window, len(historic_consumption_sum))
 
-        # Method 1: Uses a vector tau_vat_vector
-        vat_factor = 1.0/(1.0 + tau_vat[None, :])
-        minimum_budget = minimum_consumption_fraction * (1 - saving_rates) * household_benefits
-        income_budget = (1 - saving_rates) * income
-        historical_budget = (
-            consumption_smoothing_fraction
-            * (1 / smoothing_window)
-            * historic_consumption_sum[1:][-smoothing_window:].sum(axis=0)
-        )
+        if len(tau_vat) > 1:        # NOTE True if use_extended_consumption_tax is True
+            tau_vat_factor = [1.0 + x for x in tau_vat]
+            # Method 1: Uses a vector tau_vat_vector
+            vat_factor = 1.0/(1.0 + tau_vat[None, :])
+            minimum_budget = minimum_consumption_fraction * (1 - saving_rates) * household_benefits
+            income_budget = (1 - saving_rates) * income
+            historical_budget = (
+                consumption_smoothing_fraction
+                * (1 / smoothing_window)
+                * historic_consumption_sum[1:][-smoothing_window:].sum(axis=0)
+            )
 
-        target_consumption = np.maximum(
-            np.maximum(
-                np.outer(consumption_weights, minimum_budget).T * vat_factor,
-                np.outer(consumption_weights, income_budget).T * vat_factor,
-            ),
-            np.outer(consumption_weights, historical_budget).T * vat_factor,
-        )
+            target_consumption = np.maximum(
+                np.maximum(
+                    np.outer(consumption_weights, minimum_budget).T * vat_factor,
+                    np.outer(consumption_weights, income_budget).T * vat_factor,
+                ),
+                np.outer(consumption_weights, historical_budget).T * vat_factor,
+            )
+        else:
+            tau_vat_factor = 1.0 + tau_vat
+            minimum_budget_scalar = minimum_consumption_fraction * (1 - saving_rates) * household_benefits
+            income_budget_scalar = (1 - saving_rates) * income
+            historical_budget_scalar = (
+                consumption_smoothing_fraction
+                * (1 + tau_vat_factor)
+                * (1 / smoothing_window)
+                * historic_consumption_sum[1:][-smoothing_window:].sum(axis=0)
+            )
+
+            # Fixes issue in the original implementation where np.maximum(a,b,c) which compares a and b but ignores c
+            budget_scalar = np.maximum(
+                np.maximum(minimum_budget_scalar, income_budget_scalar),
+                historical_budget_scalar,
+            )
+            target_consumption = (      
+                1.0
+                / tau_vat_factor
+                * np.outer(
+                    consumption_weights,
+                    budget_scalar,
+                ).T
+            )
 
         if debug:
             # NOTE: under the condition below, method 1 and 2b should be equal

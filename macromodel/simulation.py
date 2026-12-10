@@ -306,15 +306,15 @@ class Simulation:
         # Update taxation policies for new timestep
         if self.timestep.month == 1:
             for country in self.countries.values():
-                if country.use_taxation_policies:
+                if country.use_extended_PIT:
                     country.update_brackets(self.timestep.year)
                     country.update_nonrefundable_credits(self.timestep.year)
-                    if country.country_name == 'CAN_BC':                            # TODO: Temporary: Update consumer_tax-rates.csv to include other provinces
-                        country.update_consumer_rates(self.timestep.year)
+                if country.use_extended_consumption_tax:
+                    country.update_consumer_rates(self.timestep.year)
 
         # Update individual states that use fin data for new timestep
         for country in self.countries.values():
-            if country.use_taxation_policies and country.country_name == 'CAN_BC':  # Only used for BC
+            if country.use_extended_PIT and country.country_name == 'CAN_BC':  # Only used for BC
                 country.update_states_from_data(self.timestep.year)                 # NOTE: incomes change every timestep - even though the donation data is yearly
 
         # self.exchange_rates.set_current_exchange_rates(current_year=self.timestep.year)

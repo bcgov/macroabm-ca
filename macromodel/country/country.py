@@ -232,7 +232,8 @@ class Country:
         self.use_emission_multiplier = self.configuration.use_emission_multiplier
 
         # Taxation
-        self.use_taxation_policies = self.configuration.use_taxation_policies
+        self.use_extended_PIT = self.configuration.use_extended_PIT
+        self.use_extended_consumption_tax = self.configuration.use_extended_consumption_tax
         self.policy_type = self.configuration.policy_type
         self.personal_income_tax = personal_income_tax
         self.consumer_tax = consumer_tax
@@ -307,7 +308,7 @@ class Country:
         
         # populate individual states from /raw_data_FIN
         if (
-            country_configuration.use_taxation_policies 
+            country_configuration.use_extended_PIT 
             and synthetic_country.donations.data is not None 
             and country_name == 'CAN_BC'    # only worth running for BC
         ):
@@ -321,7 +322,7 @@ class Country:
             donation_augmentation = None
 
         # Personal Income Tax
-        if country_configuration.use_taxation_policies and synthetic_country.personal_income_tax_brackets is not None:
+        if country_configuration.use_extended_PIT and synthetic_country.personal_income_tax_brackets is not None:
             # import bracket timeseries
             if country_configuration.simple_bracket is None:
                 # TODO: .\raw_data\taxation\personal_income_tax-rates_thresholds.csv 
@@ -400,7 +401,7 @@ class Country:
             personal_income_tax = None
 
         # Consumption tax
-        if country_configuration.use_taxation_policies and synthetic_country.consumer_tax_rates is not None:
+        if country_configuration.use_extended_consumption_tax and synthetic_country.consumer_tax_rates is not None:
             # Import PST rate timeseries 
             # TODO: Properly calculate effective PST rates for each industry (see https://fincsp.atlassian.net/browse/FREDA-455)
             consumer_tax_all = synthetic_country.consumer_tax_rates.data
@@ -737,12 +738,12 @@ class Country:
         # Individuals update their income from unemployment benefits
         incomes_unemployement_tuple = self.central_government.distribute_unemployment_benefits_to_individuals(
             current_individual_activity_status=self.individuals.states["Activity Status"],
-            use_taxation_policies=self.use_taxation_policies,
+            use_extended_PIT=self.use_extended_PIT,
             personal_income_tax_policy=self.personal_income_tax,
         )
         unemployment_benefits_net, personal_income_tax_paid_unemployment = incomes_unemployement_tuple
         self.individuals.ts.income_from_unemployment_benefits.append(unemployment_benefits_net)
-        if self.use_taxation_policies:
+        if self.use_extended_PIT:
             self.individuals.ts.personal_income_tax_paid_unemployment.append(personal_income_tax_paid_unemployment)
 
         # Individual labour inputs
@@ -792,13 +793,13 @@ class Country:
             income_taxes=self.central_government.states["Income Tax"],
             employee_social_insurance_tax=self.central_government.states["Employee Social Insurance Tax"],
             employer_social_insurance_tax=self.central_government.states["Employer Social Insurance Tax"],
-            use_taxation_policies=self.use_taxation_policies,
+            use_extended_PIT=self.use_extended_PIT,
             personal_income_tax_policy=self.personal_income_tax,
         )
         employee_income_net, employee_income_gross, personal_income_tax_paid_employment = incomes_employement_tuple
         
         self.individuals.ts.employee_income.append(employee_income_net)
-        if self.use_taxation_policies:
+        if self.use_extended_PIT:
             self.individuals.ts.employee_income_gross.append(employee_income_gross)
             self.individuals.ts.personal_income_tax_paid_employment.append(personal_income_tax_paid_employment)
         
@@ -833,7 +834,6 @@ class Country:
         self.firms.ts.unconstrained_target_intermediate_inputs.append(
             self.firms.compute_unconstrained_demand_for_intermediate_inputs(
                 good_prices=self.economy.ts.current("good_prices"),
-                tau_vat_firm=self.consumer_tax.get_rates(),
             )
         )
         self.firms.ts.unconstrained_target_intermediate_inputs_costs.append(
@@ -844,7 +844,6 @@ class Country:
         self.firms.ts.unconstrained_target_capital_inputs.append(
             self.firms.compute_unconstrained_demand_for_capital_inputs(
                 good_prices=self.economy.ts.current("good_prices"),
-                tau_vat_firm=self.consumer_tax.get_rates(),
             )
         )
         self.firms.ts.unconstrained_target_capital_inputs_costs.append(
@@ -876,7 +875,7 @@ class Country:
         ### Calculate taxes after incomes 
         ### (except for household employment so the changes to individuals.ts.employee_income are downstream of spending) 
         ###
-        if self.use_taxation_policies:      
+        if self.use_extended_PIT:      
             # Calculate personal income taxes paid upfront from all income streams
             personal_income_tax_paid = (
                 self.individuals.ts.current("personal_income_tax_paid_employment")
@@ -956,7 +955,7 @@ class Country:
                 expected_inflation=self.economy.ts.current("estimated_cpi_inflation")[0],
                 income_taxes=self.central_government.states["Income Tax"],
                 tau_firm=self.central_government.states["Profit Tax"],
-                use_taxation_policies=self.use_taxation_policies,
+                use_extended_PIT=self.use_extended_PIT,
             )
         )
 
@@ -976,6 +975,11 @@ class Country:
         current_additional_taxes = np.zeros(len(self.firms.ts.current("price")))
         initial_additional_taxes = np.zeros(len(self.firms.ts.current("price")))
 
+        if self.use_extended_consumption_tax:
+            tau_vat = self.consumer_tax.get_rates()
+        else:
+            tau_vat = self.central_government.states["Value-added Tax"]
+
         self.households.ts.target_consumption.append(
             self.households.compute_target_consumption(
                 expected_inflation=self.economy.ts.current("estimated_cpi_inflation")[0],
@@ -987,7 +991,7 @@ class Country:
                 per_capita_unemployment_benefits=self.central_government.ts.current(
                     "unemployment_benefits_by_individual"
                 )[0],
-                tau_vat=self.consumer_tax.get_rates(),    #self.central_government.states["Value-added Tax"],
+                tau_vat=tau_vat,
                 assume_zero_growth=self.assume_zero_growth,
                 prices=self.firms.ts.current("price"),
                 initial_prices=self.firms.ts.initial("price"),
@@ -1056,7 +1060,6 @@ class Country:
         self.firms.compute_target_credit(
             estimated_growth=self.economy.ts.current("estimated_growth")[0],
             estimated_inflation=self.economy.ts.current("estimated_ppi_inflation")[0],
-            tau_vat_firm=self.consumer_tax.get_rates(),
         )
         self.households.compute_target_credit(
             current_sales=self.housing_market.states["current_sales"].loc[
@@ -1178,7 +1181,6 @@ class Country:
             exchange_rate_usd_to_lcu=self.exchange_rate_usd_to_lcu,
             previous_good_prices=self.economy.ts.current("good_prices"),
             expected_inflation=self.economy.ts.current("estimated_ppi_inflation")[0],
-            tau_vat_firm=self.consumer_tax.get_rates(),
         )
         self.households.prepare_goods_market_clearing(
             exchange_rate_usd_to_lcu=self.exchange_rate_usd_to_lcu,
@@ -1338,7 +1340,6 @@ class Country:
         # Update input costs and production metrics
         self.firms.update_total_newly_bought_costs(
             current_good_prices=self.economy.ts.current("good_prices"),
-            tau_vat_firm=self.consumer_tax.get_rates(),
         )
 
         # Execute and record productivity investment after capital purchases are known
@@ -1363,7 +1364,7 @@ class Country:
             employee_social_insurance_tax=self.central_government.states["Employee Social Insurance Tax"],
             employer_social_insurance_tax=self.central_government.states["Employer Social Insurance Tax"],
             cpi=self.economy.ts.current("cpi")[0],
-            use_taxation_policies=self.use_taxation_policies,
+            use_extended_PIT=self.use_extended_PIT,
             individuals_personal_income_tax_paid=(
                 self.individuals.ts.current("personal_income_tax_paid")
                 + self.individuals.ts.current("personal_income_tax_adjustment")
@@ -1392,14 +1393,12 @@ class Country:
         self.firms.ts.used_intermediate_inputs_costs.append(
             self.firms.compute_used_intermediate_inputs_costs(
                 current_good_prices=self.economy.ts.current("good_prices"),
-                tau_vat_firm=self.consumer_tax.get_rates(),
             )
         )
         self.firms.ts.used_capital_inputs.append(self.firms.compute_used_capital_inputs())
         self.firms.ts.used_capital_inputs_costs.append(
             self.firms.compute_used_capital_inputs_costs(
                 current_good_prices=self.economy.ts.current("good_prices"),
-                tau_vat_firm=self.consumer_tax.get_rates(),
             )
         )
         self.firms.ts.inventory.append(self.firms.compute_inventory())
@@ -1436,12 +1435,16 @@ class Country:
                 taxes_less_subsidies_rates=self.central_government.states["Taxes Less Subsidies Rates"],
             )
         )
-        self.firms.ts.consumer_tax_paid.append(
-            self.firms.compute_consumer_taxes_paid(
-                use_PST=self.consumer_tax.use_PST,
-                tau_vat_firm=self.consumer_tax.get_rates(),
+        if self.use_extended_consumption_tax:
+            self.firms.ts.consumer_tax_paid.append(
+                self.firms.compute_consumer_taxes_paid(
+                    use_PST=self.consumer_tax.use_PST,
+                    tau_vat_firm=self.consumer_tax.get_rates(),
+                )
             )
-        )
+        else:
+            self.firms.ts.consumer_tax_paid.append(0)       # NOTE: original implementation did not apply to firms
+
         self.firms.ts.profits.append(self.firms.compute_profits())
         self.firms.ts.unit_costs.append(self.firms.compute_unit_costs())
         self.firms.ts.corporate_taxes_paid.append(
@@ -1481,7 +1484,7 @@ class Country:
                 cpi=self.economy.ts.current("cpi")[0],
                 income_taxes=self.central_government.states["Income Tax"],
                 tau_firm=self.central_government.states["Profit Tax"],
-                use_taxation_policies=self.use_taxation_policies,
+                use_extended_PIT=self.use_extended_PIT,
             )
         )
         self.individuals.ts.income_histogram.append(get_histogram(self.individuals.ts.current("income"), self.scale))
@@ -1545,8 +1548,12 @@ class Country:
             readjusted_factors = None
             readjusted_factors_ch4 = None
 
+        if self.use_extended_consumption_tax:
+            tau_vat = self.consumer_tax.get_rates()
+        else:
+            tau_vat = self.central_government.states["Value-added Tax"]
         self.households.update_consumption_and_investment(
-            tau_vat=self.consumer_tax.get_rates(),    #self.central_government.states["Value-added Tax"],
+            tau_vat=tau_vat,
             tau_cf=self.central_government.states["Capital Formation Tax"],
             readjusted_factors=readjusted_factors,
             emitting_indices=self.emitting_indices,
@@ -1558,7 +1565,7 @@ class Country:
         self.households.update_wealth(
             housing_data=self.housing_market.states["properties"],
             tau_cf=self.central_government.states["Capital Formation Tax"],
-            tau_vat=self.consumer_tax.get_rates(),
+            tau_vat=tau_vat,
         )
         self.households.ts.wealth_histogram.append(get_histogram(self.households.ts.current("wealth"), self.scale))
         self.households.ts.net_wealth.append(self.households.compute_net_wealth())
@@ -1652,7 +1659,8 @@ class Country:
             taxes_less_subsidies_rates=self.central_government.states["Taxes Less Subsidies Rates"],
             current_household_new_real_wealth=self.households.ts.current("investment"),
             current_total_exports=self.economy.ts.current("exports_before_taxes").sum(),
-            use_taxation_policies=self.use_taxation_policies,
+            use_extended_PIT=self.use_extended_PIT,
+            use_extended_consumption_tax=self.use_extended_consumption_tax,
             individuals_personal_income_tax_paid=(
                 self.individuals.ts.current("personal_income_tax_paid")
                 + self.individuals.ts.current("personal_income_tax_adjustment")
@@ -1823,7 +1831,7 @@ class Country:
             year (int): Year
         """
 
-        if self.use_taxation_policies and self.donation_augmentation is not None:
+        if self.use_extended_PIT and self.donation_augmentation is not None:
             self.individuals.states["Total Eligible Donations"] = self.donation_augmentation.update_states_from_data(
                 age=self.individuals.states["Age"],
                 income_unscaled=(

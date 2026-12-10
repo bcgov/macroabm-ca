@@ -50,7 +50,6 @@ class TargetCapitalInputsSetter(ABC):
         initial_production: np.ndarray,
         previous_good_prices: np.ndarray,
         substitution_bundle_matrix: np.ndarray,
-        tau_vat_firm: np.ndarray,
     ) -> np.ndarray:
         """Calculate unconstrained target capital inputs for each firm.
 
@@ -74,7 +73,6 @@ class TargetCapitalInputsSetter(ABC):
             previous_good_prices (np.ndarray): Previous period's input prices
             substitution_bundle_matrix (np.ndarray): Matrix defining substitution
                 bundles for inputs (not used in Leontief technology)
-            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Unconstrained target capital inputs by firm and type
@@ -89,7 +87,6 @@ class TargetCapitalInputsSetter(ABC):
         received_long_term_credit: np.ndarray,
         previous_good_prices: np.ndarray,
         expected_inflation: float,
-        tau_vat_firm: np.ndarray,
     ) -> np.ndarray:
         """Calculate financially constrained target capital inputs.
 
@@ -105,7 +102,6 @@ class TargetCapitalInputsSetter(ABC):
             received_long_term_credit (np.ndarray): Actually received credit
             previous_good_prices (np.ndarray): Previous period's prices
             expected_inflation (float): Expected inflation rate
-            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Financially constrained target capital inputs
@@ -137,7 +133,6 @@ class FinancialTargetCapitalInputsSetter(TargetCapitalInputsSetter):
         initial_production: np.ndarray,
         previous_good_prices: np.ndarray,
         substitution_bundle_matrix: np.ndarray,
-        tau_vat_firm: np.ndarray,
     ) -> np.ndarray:
         """Calculate unconstrained capital input targets with stock adjustment.
 
@@ -156,7 +151,6 @@ class FinancialTargetCapitalInputsSetter(TargetCapitalInputsSetter):
             previous_good_prices (np.ndarray): Previous period's input prices
             substitution_bundle_matrix (np.ndarray): Matrix defining substitution
                 bundles for inputs (not used in Leontief technology)
-            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Unconstrained target capital inputs by firm and type
@@ -197,7 +191,6 @@ class FinancialTargetCapitalInputsSetter(TargetCapitalInputsSetter):
         received_long_term_credit: np.ndarray,
         previous_good_prices: np.ndarray,
         expected_inflation: float,
-        tau_vat_firm: np.ndarray,
     ) -> np.ndarray:
         """Calculate financially constrained capital input targets.
 
@@ -213,21 +206,17 @@ class FinancialTargetCapitalInputsSetter(TargetCapitalInputsSetter):
             received_long_term_credit (np.ndarray): Actually received credit
             previous_good_prices (np.ndarray): Previous period's prices
             expected_inflation (float): Expected inflation rate
-            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Financially constrained target capital inputs,
                 adjusted for credit availability and price expectations
         """
-
-        # tau_vat_firm_factor = [1.0 + x for x in tau_vat_firm]
-
         return np.maximum(
             0.0,
             unconstrained_target_capital_inputs
             - self.credit_gap_fraction
             * (target_long_term_credit - received_long_term_credit)[:, None]
-            / ((1 + expected_inflation) * (previous_good_prices)), #* tau_vat_firm_factor)),
+            / ((1 + expected_inflation) * previous_good_prices),
         )
 
 
@@ -273,7 +262,6 @@ class BundleWeightedTargetCapitalInputsSetter(FinancialTargetCapitalInputsSetter
         initial_production: np.ndarray,
         previous_good_prices: np.ndarray,
         substitution_bundle_matrix: np.ndarray,
-        tau_vat_firm: np.ndarray,
     ) -> np.ndarray:
         """Calculate bundle-weighted unconstrained capital input targets.
 
@@ -292,7 +280,6 @@ class BundleWeightedTargetCapitalInputsSetter(FinancialTargetCapitalInputsSetter
             previous_good_prices (np.ndarray): Previous period's input prices
             substitution_bundle_matrix (np.ndarray): Matrix defining substitution
                 bundles for inputs
-            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Bundle-weighted unconstrained target capital inputs
@@ -307,7 +294,6 @@ class BundleWeightedTargetCapitalInputsSetter(FinancialTargetCapitalInputsSetter
             initial_production,
             previous_good_prices,
             substitution_bundle_matrix,
-            tau_vat_firm,
         )
 
         # Calculate average price (using nanmean to handle potential NaN values)
@@ -316,9 +302,7 @@ class BundleWeightedTargetCapitalInputsSetter(FinancialTargetCapitalInputsSetter
         # Calculate unnormalized weights
         # exp(-beta / avg_price * price[j] / depreciation_matrix[i,j])
 
-        tau_vat_firm_factor = [1.0 + x for x in tau_vat_firm]
-
-        unnormalized_weights = np.exp(-self.beta / avg_price * (previous_good_prices * tau_vat_firm_factor))
+        unnormalized_weights = np.exp(-self.beta / avg_price * previous_good_prices)
         unnormalized_weights = np.outer(np.ones_like(unnormalized_weights), unnormalized_weights)
 
         # Create bundle matrix C = M*M.transpose() and replace non-zero coefficients with 1

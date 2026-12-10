@@ -44,7 +44,8 @@ class CountryConfiguration(BaseModel):
     CH4_production_emissions_only: bool = False
 
     # Taxation
-    use_taxation_policies: bool = False                         # Off by default
+    use_extended_PIT: bool = False                              # Toggle for new personal income tax feature
+    use_extended_consumption_tax: bool = False                  # Toggle for new consumption tax feature
     use_PST: bool = False                                       # Set to True for PST and False for VAT
     policy_type: int = 0                                        # Flag for policy type: 0 = Flat, 1 = Progressive, 2=TBD
     simple_bracket: Optional[list[tuple[float, float]]] = None  # If set to None then country.from_pickled_country() 

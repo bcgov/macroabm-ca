@@ -94,7 +94,7 @@ class FirmWageSetter(ABC):
         income_taxes: float,
         employee_social_insurance_tax: float,
         employer_social_insurance_tax: float,
-        use_taxation_policies: bool,
+        use_extended_PIT: bool,
         personal_income_tax_policy: PersonalIncomeTax,
         current_tfp_multiplier: np.ndarray = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -127,7 +127,7 @@ class FirmWageSetter(ABC):
             income_taxes (float): Income tax rate
             employee_social_insurance_tax (float): Employee SI tax rate
             employer_social_insurance_tax (float): Employer SI tax rate
-            use_taxation_policies (bool): Toggle for taxation policies
+            use_extended_PIT (bool): Toggle for new personal income tax feature
             personal_income_tax_policy (PersonalIncomeTax): Personal income tax policy
 
         Returns:
@@ -270,7 +270,7 @@ class WorkEffortFirmWageSetter(FirmWageSetter):
         income_taxes: float,
         employee_social_insurance_tax: float,
         employer_social_insurance_tax: float,
-        use_taxation_policies: bool,
+        use_extended_PIT: bool,
         personal_income_tax_policy: PersonalIncomeTax,
         current_tfp_multiplier: np.ndarray = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -336,7 +336,7 @@ class WorkEffortFirmWageSetter(FirmWageSetter):
         # employer_social_insurance_tax >= 0, employee_social_insurance_tax >= 0, and income_taxes >= 0
         # therefore tax >= 1 
         # therefore scaled_real_wages_by_individual >= scaled_real_wages_by_individual / tax
-        if use_taxation_policies:       # Use new tax pipeline
+        if use_extended_PIT:            # Use new tax pipeline
             personal_income_tax_owed_employment = personal_income_tax_policy.compute_withhold(employee_income_gross)
             employee_income_net = employee_income_gross - personal_income_tax_owed_employment
         else:                           # Use original tax pipeline

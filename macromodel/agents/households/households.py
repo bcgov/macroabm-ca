@@ -1176,14 +1176,14 @@ class Households(Agent):
             self.ts.refined_products_consumption_emissions.append(disaggregated_emissions[:, 3])
 
         
-        # NOTE: eliminated np.multiply((1.0 + tau_vat),...) because consumption_by_good already includes it
         self.ts.consumption.append(consumption_by_good.sum(axis=1))
+        if len(tau_vat) > 1:        # NOTE True if use_extended_consumption_tax is True
+            tau_vat_factor = [1.0 + x for x in tau_vat]
+        else:
+            tau_vat_factor = 1.0 + tau_vat
+        self.ts.total_consumption.append([(tau_vat_factor * consumption_by_good.sum(axis=0)).sum()])
+        self.ts.total_consumption_before_vat.append([self.ts.current("consumption").sum()])
         self.ts.industry_consumption.append(consumption_by_good.sum(axis=0))
-        self.ts.total_consumption.append([self.ts.current("consumption").sum()])
-
-        tau_vat_factor = [1.0/(1.0 + x) for x in tau_vat]
-        hh_consumption_before_vat = (tau_vat_factor * consumption_by_good).sum(axis=1)
-        self.ts.total_consumption_before_vat.append([hh_consumption_before_vat.sum()])
 
         # Investment
         self.ts.investment.append(self.ts.current("nominal_amount_spent_in_lcu") - consumption_by_good)
@@ -1278,7 +1278,7 @@ class Households(Agent):
             self.ts.current("income")
             - self.ts.current("rent")
             - self.ts.current("nominal_amount_spent_in_lcu").sum(axis=1)
-            # - (tau_vat * self.ts.current("consumption_by_good")).sum(axis=1)      # NOTE: already included in nominal_amount_spent_in_lcu
+            - (tau_vat[None,:] * self.ts.current("consumption_by_good")).sum(axis=1)
         )
         # New financial wealth
         new_wealth = np.maximum(0.0, net_financial_flow)

@@ -227,7 +227,7 @@ class CentralGovernment(Agent):
     def distribute_unemployment_benefits_to_individuals(
         self,
         current_individual_activity_status: np.ndarray,
-        use_taxation_policies: bool,
+        use_extended_PIT: bool,
         personal_income_tax_policy: PersonalIncomeTax,
     ) -> np.ndarray:
         """Distribute unemployment benefits to eligible individuals.
@@ -238,7 +238,7 @@ class CentralGovernment(Agent):
         Args:
             current_individual_activity_status (np.ndarray): Activity status
                 for each individual
-            use_taxation_policies (bool): Toggle for taxation policies
+            use_extended_PIT (bool): Toggle for new personal income tax feature
             personal_income_tax_policy (PersonalIncomeTax): Personal income tax policy
 
         Returns:
@@ -252,7 +252,7 @@ class CentralGovernment(Agent):
         )[0]
         unemployment_benefits_gross = unemployment_benefits.astype(float)
         
-        if use_taxation_policies:
+        if use_extended_PIT:
             personal_income_tax_paid_unemployment = personal_income_tax_policy.compute_withhold(unemployment_benefits_gross)
             unemployment_benefits_net = unemployment_benefits_gross - personal_income_tax_paid_unemployment
         else:
@@ -277,7 +277,8 @@ class CentralGovernment(Agent):
         current_household_new_real_wealth: np.ndarray,
         taxes_less_subsidies_rates: np.ndarray,
         current_total_exports: float,
-        use_taxation_policies: bool,
+        use_extended_PIT: bool,
+        use_extended_consumption_tax: bool,
         individuals_personal_income_tax_paid: np.ndarray,
         firm_consumer_tax_paid: np.ndarray,
         tau_vat: np.ndarray,
@@ -305,7 +306,8 @@ class CentralGovernment(Agent):
             current_household_new_real_wealth (np.ndarray): New wealth
             taxes_less_subsidies_rates (np.ndarray): Net tax rates
             current_total_exports (float): Total exports
-            use_taxation_policies (bool): Toggle for taxation policies
+            use_extended_PIT (bool): Toggle for new personal income tax feature
+            use_extended_consumption_tax (bool): Toggle for new consumption tax feature
             individuals_personal_income_tax_paid (np.ndarray): Amount individuals paid for personal income tax
             firm_consumer_tax_paid (np.ndarray): Amount firms paid for intermediate consumption tax
             tau_vat (np.ndarray): Value added tax rate
@@ -318,16 +320,15 @@ class CentralGovernment(Agent):
         )
 
         # Household consumption taxes
-        if use_taxation_policies:
-            tau_vat_factor = [x/(1.0 + x) for x in tau_vat]     # NOTE: current_ind_consumption_by_good already includes tau_vat
-            self.ts.taxes_vat.append(tau_vat_factor * current_ind_consumption_by_good.sum(axis=0))
+        if use_extended_consumption_tax:
+            self.ts.taxes_vat.append(tau_vat * current_ind_consumption_by_good.sum(axis=0))
         else:
             self.ts.taxes_vat.append([self.states["Value-added Tax"] * np.sum(current_ind_realised_cons)])
         # Firm consumption taxes
-        if use_taxation_policies:
+        if use_extended_consumption_tax:
             self.ts.taxes_firm_vat.append(firm_consumer_tax_paid)
         else:
-            self.ts.taxes_firm_vat.append(np.zeros_like(current_firm_production))
+            self.ts.taxes_firm_vat.append(0)        # Original implementation did not apply to firms
 
         # Taxes on capital formation
         self.ts.taxes_cf.append(
@@ -350,7 +351,7 @@ class CentralGovernment(Agent):
         tot_wages_employed_ind = np.sum([current_ind_employee_income[current_ind_activity == ActivityStatus.EMPLOYED]])
 
         # Taxes on income
-        if use_taxation_policies:
+        if use_extended_PIT:
             taxes_income_final = [
                 np.sum(individuals_personal_income_tax_paid)                
                 # NOTE: Includes employment, unemployment, and rental income (TODO: add investment)
@@ -362,7 +363,7 @@ class CentralGovernment(Agent):
                 + self.states["Income Tax"] * current_income_financial_assets.sum(),
             ]
 
-        if debug and use_taxation_policies:
+        if debug and use_extended_PIT:
             a = np.sum(individuals_personal_income_tax_paid)
             b = (
                 self.states["Income Tax"] * (1 - self.states["Employee Social Insurance Tax"]) * tot_wages_employed_ind

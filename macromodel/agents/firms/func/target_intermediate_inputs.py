@@ -50,7 +50,6 @@ class TargetIntermediateInputsSetter(ABC):
         initial_production: np.ndarray,
         previous_good_prices: np.ndarray,
         substitution_bundle_matrix: np.ndarray,
-        tau_vat_firm: np.ndarray,
     ) -> np.ndarray:
         """Calculate unconstrained target intermediate inputs for each firm.
 
@@ -70,7 +69,6 @@ class TargetIntermediateInputsSetter(ABC):
             previous_good_prices (np.ndarray): Previous period's input prices
             substitution_bundle_matrix (np.ndarray): Matrix defining substitution
                 bundles for inputs (not used in Leontief technology)
-            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Unconstrained target intermediate inputs by firm and type
@@ -85,7 +83,6 @@ class TargetIntermediateInputsSetter(ABC):
         received_short_term_credit: np.ndarray,
         previous_good_prices: np.ndarray,
         expected_inflation: float,
-        tau_vat_firm: np.ndarray,
     ) -> np.ndarray:
         """Calculate financially constrained target intermediate inputs.
 
@@ -99,7 +96,6 @@ class TargetIntermediateInputsSetter(ABC):
             received_short_term_credit (np.ndarray): Actually received credit
             previous_good_prices (np.ndarray): Previous period's input prices
             expected_inflation (float): Expected inflation rate
-            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Financially constrained target intermediate inputs
@@ -192,7 +188,6 @@ class FinancialTargetIntermediateInputsSetter(TargetIntermediateInputsSetter):
         received_short_term_credit: np.ndarray,
         previous_good_prices: np.ndarray,
         expected_inflation: float,
-        tau_vat_firm: np.ndarray,
     ) -> np.ndarray:
         """Calculate financially constrained intermediate input targets.
 
@@ -208,20 +203,17 @@ class FinancialTargetIntermediateInputsSetter(TargetIntermediateInputsSetter):
             received_short_term_credit (np.ndarray): Actually received credit
             previous_good_prices (np.ndarray): Previous period's input prices
             expected_inflation (float): Expected inflation rate
-            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Financially constrained target intermediate inputs,
                 adjusted for credit availability and price expectations
         """
-        # tau_vat_firm_factor = [1.0 + x for x in tau_vat_firm]
-
         return np.maximum(
             0.0,
             unconstrained_target_intermediate_inputs
             - self.credit_gap_fraction
             * (target_short_term_credit - received_short_term_credit)[:, None]
-            / ((1 + expected_inflation) * (previous_good_prices)), #* tau_vat_firm_factor)),
+            / ((1 + expected_inflation) * previous_good_prices),
         )
 
 
@@ -267,7 +259,6 @@ class BundleWeightedTargetIntermediateInputsSetter(FinancialTargetIntermediateIn
         initial_production: np.ndarray,
         previous_good_prices: np.ndarray,
         substitution_bundle_matrix: np.ndarray,
-        tau_vat_firm: np.ndarray,
     ) -> np.ndarray:
         """Calculate bundle-weighted unconstrained intermediate input targets.
 
@@ -287,7 +278,6 @@ class BundleWeightedTargetIntermediateInputsSetter(FinancialTargetIntermediateIn
             previous_good_prices (np.ndarray): Previous period's input prices
             substitution_bundle_matrix (np.ndarray): Matrix defining substitution
                 bundles for inputs
-            tau_vat_firm (np.ndarray): Value added tax rates
 
         Returns:
             np.ndarray: Bundle-weighted unconstrained target intermediate inputs
@@ -302,18 +292,15 @@ class BundleWeightedTargetIntermediateInputsSetter(FinancialTargetIntermediateIn
             initial_production,
             previous_good_prices,
             substitution_bundle_matrix,
-            tau_vat_firm,
         )
 
-        tau_vat_firm_factor = [1.0 + x for x in tau_vat_firm]
-
         # Calculate average price (using nanmean to handle potential NaN values)
-        avg_price = np.nanmean(previous_good_prices* tau_vat_firm_factor)
+        avg_price = np.nanmean(previous_good_prices)
 
         # Calculate unnormalized weights
         # exp(-beta / avg_price * price[j] / productivity_matrix[i,j])
         
-        unnormalized_weights = np.exp(-self.beta / avg_price * (previous_good_prices * tau_vat_firm_factor))
+        unnormalized_weights = np.exp(-self.beta / avg_price * previous_good_prices)
 
         unnormalized_weights = np.outer(np.ones_like(unnormalized_weights), unnormalized_weights)
 
