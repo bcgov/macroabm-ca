@@ -323,12 +323,12 @@ class CentralGovernment(Agent):
         if use_extended_consumption_tax:
             self.ts.taxes_vat.append(tau_vat * current_ind_consumption_by_good.sum(axis=0))
         else:
-            self.ts.taxes_vat.append([self.states["Value-added Tax"] * np.sum(current_ind_realised_cons)])
+            self.ts.taxes_vat.append([tau_vat * np.sum(current_ind_realised_cons)])
         # Firm consumption taxes
         if use_extended_consumption_tax:
             self.ts.taxes_firm_vat.append(firm_consumer_tax_paid)
         else:
-            self.ts.taxes_firm_vat.append(0)        # Original implementation did not apply to firms
+            self.ts.taxes_firm_vat.append([0])        # Original implementation did not apply to firms
 
         # Taxes on capital formation
         self.ts.taxes_cf.append(

@@ -635,6 +635,7 @@ class Households(Agent):
         exogenous_total_consumption: float,
         per_capita_unemployment_benefits: float,
         tau_vat: np.ndarray,
+        use_extended_consumption_tax: bool,
         assume_zero_growth: bool,
         prices: Optional[np.ndarray] = None,
         initial_prices: Optional[np.ndarray] = None,
@@ -658,6 +659,7 @@ class Households(Agent):
             exogenous_total_consumption (float): External consumption target
             per_capita_unemployment_benefits (float): Per person benefits
             tau_vat (np.ndarray): Value added tax rates
+            use_extended_consumption_tax (bool): Toggle for new consumption tax feature
             assume_zero_growth (bool): Whether to assume no growth
             prices (Optional[np.ndarray]): Current prices by industry for CES substitution
             initial_prices (Optional[np.ndarray]): Initial prices by industry for CES substitution
@@ -692,6 +694,7 @@ class Households(Agent):
                 current_time=len(self.ts.historic("total_consumption")),
                 take_consumption_weights_by_income_quantile=self.use_consumption_weights_by_income,
                 tau_vat=tau_vat,
+                use_extended_consumption_tax=use_extended_consumption_tax,
                 prices=prices,
                 initial_prices=initial_prices,
                 taxes=taxes,
@@ -1094,11 +1097,12 @@ class Households(Agent):
         tau_vat: np.ndarray,
         tau_cf: float,
         add_emissions: bool = False,
+        use_emission_multiplier: bool = False,
+        use_extended_consumption_tax: bool = False,
         readjusted_factors: Optional[np.ndarray] = None,
         emitting_indices: Optional[np.ndarray] = None,
         readjusted_factors_ch4: Optional[np.ndarray] = None,
         emitting_indices_ch4: Optional[np.ndarray] = None,
-        use_emission_multiplier: bool = False,
     ) -> None:
         """Update consumption and investment outcomes.
 
@@ -1112,11 +1116,12 @@ class Households(Agent):
             tau_vat (np.ndarray): Value added tax rate
             tau_cf (float): Capital formation tax rate
             add_emissions (bool): Whether to track emissions
+            use_emission_multiplier (bool): Whether to apply industry-specific fraction multipliers
+            use_extended_consumption_tax (bool): Toggle for new consumption tax feature
             readjusted_factors (Optional[np.ndarray]): CO2 emission factors
             emitting_indices (Optional[np.ndarray]): CO2 emitting sector indices
             readjusted_factors_ch4 (Optional[np.ndarray]): CH4 emission factors
             emitting_indices_ch4 (Optional[np.ndarray]): CH4 emitting sector indices
-            use_emission_multiplier (bool): Whether to apply industry-specific fraction multipliers
         """
 
         debug = False
@@ -1177,7 +1182,7 @@ class Households(Agent):
 
         
         self.ts.consumption.append(consumption_by_good.sum(axis=1))
-        if len(tau_vat) > 1:        # NOTE True if use_extended_consumption_tax is True
+        if use_extended_consumption_tax:
             tau_vat_factor = [1.0 + x for x in tau_vat]
         else:
             tau_vat_factor = 1.0 + tau_vat
@@ -1238,6 +1243,7 @@ class Households(Agent):
             self, 
             housing_data: pd.DataFrame, 
             tau_cf: float, 
+            use_extended_consumption_tax: bool,
             tau_vat: Optional[np.ndarray] = None
         ) -> None:
         """Update household wealth positions.
@@ -1251,6 +1257,7 @@ class Households(Agent):
         Args:
             housing_data (pd.DataFrame): Property market data
             tau_cf (float): Capital formation tax rate
+            use_extended_consumption_tax (bool): Toggle for new consumption tax feature
             tau_vat (np.ndarray): Value added tax rate
         """
         # Update real wealth
@@ -1274,12 +1281,20 @@ class Households(Agent):
             + self.ts.current("wealth_other_real_assets")
         )
 
-        net_financial_flow = (
-            self.ts.current("income")
-            - self.ts.current("rent")
-            - self.ts.current("nominal_amount_spent_in_lcu").sum(axis=1)
-            - (tau_vat[None,:] * self.ts.current("consumption_by_good")).sum(axis=1)
-        )
+        if use_extended_consumption_tax:
+            net_financial_flow = (
+                self.ts.current("income")
+                - self.ts.current("rent")
+                - self.ts.current("nominal_amount_spent_in_lcu").sum(axis=1)
+                - (tau_vat[None,:] * self.ts.current("consumption_by_good")).sum(axis=1)
+            )
+        else:
+            net_financial_flow = (
+                self.ts.current("income")
+                - self.ts.current("rent")
+                - self.ts.current("nominal_amount_spent_in_lcu").sum(axis=1)
+                - (tau_vat * self.ts.current("consumption"))
+            )
         # New financial wealth
         new_wealth = np.maximum(0.0, net_financial_flow)
 

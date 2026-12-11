@@ -979,7 +979,6 @@ class Country:
             tau_vat = self.consumer_tax.get_rates()
         else:
             tau_vat = self.central_government.states["Value-added Tax"]
-
         self.households.ts.target_consumption.append(
             self.households.compute_target_consumption(
                 expected_inflation=self.economy.ts.current("estimated_cpi_inflation")[0],
@@ -992,6 +991,7 @@ class Country:
                     "unemployment_benefits_by_individual"
                 )[0],
                 tau_vat=tau_vat,
+                use_extended_consumption_tax=self.use_extended_consumption_tax,
                 assume_zero_growth=self.assume_zero_growth,
                 prices=self.firms.ts.current("price"),
                 initial_prices=self.firms.ts.initial("price"),
@@ -1555,16 +1555,18 @@ class Country:
         self.households.update_consumption_and_investment(
             tau_vat=tau_vat,
             tau_cf=self.central_government.states["Capital Formation Tax"],
-            readjusted_factors=readjusted_factors,
-            emitting_indices=self.emitting_indices,
             add_emissions=self.add_emissions,
             use_emission_multiplier=self.use_emission_multiplier,
+            use_extended_consumption_tax=self.use_extended_consumption_tax,
+            readjusted_factors=readjusted_factors,
+            emitting_indices=self.emitting_indices,
             readjusted_factors_ch4=readjusted_factors_ch4,
             emitting_indices_ch4=self.emitting_indices_ch4,
         )
         self.households.update_wealth(
             housing_data=self.housing_market.states["properties"],
             tau_cf=self.central_government.states["Capital Formation Tax"],
+            use_extended_consumption_tax=self.use_extended_consumption_tax,
             tau_vat=tau_vat,
         )
         self.households.ts.wealth_histogram.append(get_histogram(self.households.ts.current("wealth"), self.scale))
@@ -1666,7 +1668,7 @@ class Country:
                 + self.individuals.ts.current("personal_income_tax_adjustment")
             ),
             firm_consumer_tax_paid=self.firms.ts.current("consumer_tax_paid"),
-            tau_vat=self.consumer_tax.get_rates(),
+            tau_vat=tau_vat,
         )
 
         # General government fields
