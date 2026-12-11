@@ -65,6 +65,7 @@ class HouseholdConsumption(ABC):
         current_time: int,
         take_consumption_weights_by_income_quantile: bool,
         tau_vat: np.ndarray,
+        use_extended_consumption_tax: bool,
     ) -> np.ndarray:
         """Calculate target consumption levels.
 
@@ -82,6 +83,7 @@ class HouseholdConsumption(ABC):
             current_time (int): Current period
             take_consumption_weights_by_income_quantile (bool): Use income quintiles
             tau_vat (np.ndarray): Value added tax rate
+            use_extended_consumption_tax (bool): Toggle for new consumption tax feature
 
         Returns:
             np.ndarray: Target consumption by household and industry
@@ -115,6 +117,7 @@ class DefaultHouseholdConsumption(HouseholdConsumption):
         current_time: int,
         take_consumption_weights_by_income_quantile: bool,
         tau_vat: np.ndarray,
+        use_extended_consumption_tax: bool,
         prices: np.ndarray = None,  # Ignored in default consumption
         initial_prices: np.ndarray = None,  # Ignored in default consumption
         taxes: np.ndarray = None,  # Ignored in default consumption
@@ -144,6 +147,7 @@ class DefaultHouseholdConsumption(HouseholdConsumption):
             current_time (int): Current period
             take_consumption_weights_by_income_quantile (bool): Use income quintiles
             tau_vat (np.ndarray): Value added tax rate
+            use_extended_consumption_tax (bool): Toggle for new consumption tax feature
 
         Returns:
             np.ndarray: Target consumption by household and industry
@@ -157,6 +161,7 @@ class DefaultHouseholdConsumption(HouseholdConsumption):
             consumption_weights_by_income=consumption_weights_by_income,
             take_consumption_weights_by_income_quantile=take_consumption_weights_by_income_quantile,
             tau_vat=tau_vat,
+            use_extended_consumption_tax=use_extended_consumption_tax,
             consumption_smoothing_window=self.consumption_smoothing_window,
             consumption_smoothing_fraction=self.consumption_smoothing_fraction,
             minimum_consumption_fraction=self.minimum_consumption_fraction,
@@ -180,7 +185,7 @@ class DefaultHouseholdConsumption(HouseholdConsumption):
     #     cache=True,
     # )
 
-    @njit(cache=True)     # NOTE: turn off for debugging
+    # @njit(cache=True)     # NOTE: turn off for debugging
     def _compute_target_consumption(
         historic_consumption_sum: np.ndarray,
         saving_rates: np.ndarray,
@@ -190,6 +195,7 @@ class DefaultHouseholdConsumption(HouseholdConsumption):
         consumption_weights_by_income: np.ndarray,  # noqa
         take_consumption_weights_by_income_quantile: bool,
         tau_vat: np.ndarray,
+        use_extended_consumption_tax: bool,
         consumption_smoothing_window: int,
         consumption_smoothing_fraction: float,
         minimum_consumption_fraction: float,
@@ -211,6 +217,7 @@ class DefaultHouseholdConsumption(HouseholdConsumption):
             consumption_weights_by_income (np.ndarray): Income-based weights
             take_consumption_weights_by_income_quantile (bool): Use income quintiles
             tau_vat (np.ndarray): Value added tax rate
+            use_extended_consumption_tax (bool): Toggle for new consumption tax feature
             consumption_smoothing_window (int): Periods for smoothing
             consumption_smoothing_fraction (float): Smoothing weight
             minimum_consumption_fraction (float): Consumption floor
@@ -222,7 +229,7 @@ class DefaultHouseholdConsumption(HouseholdConsumption):
 
         smoothing_window = min(consumption_smoothing_window, len(historic_consumption_sum))
 
-        if len(tau_vat) > 1:        # NOTE True if use_extended_consumption_tax is True
+        if use_extended_consumption_tax:
             tau_vat_factor = [1.0 + x for x in tau_vat]
             # Method 1: Uses a vector tau_vat_vector
             vat_factor = 1.0/(1.0 + tau_vat[None, :])
@@ -383,6 +390,7 @@ class CESHouseholdConsumption(HouseholdConsumption):
         current_time: int,
         take_consumption_weights_by_income_quantile: bool,
         tau_vat: float,
+        use_extended_consumption_tax: bool,
         prices: np.ndarray = None,
         initial_prices: np.ndarray = None,
         taxes: np.ndarray = None,
@@ -447,6 +455,7 @@ class CESHouseholdConsumption(HouseholdConsumption):
         consumption_weights_by_income: np.ndarray,
         take_consumption_weights_by_income_quantile: bool,
         tau_vat: float,
+        use_extended_consumption_tax: bool,
     ) -> np.ndarray:
         """Default consumption calculation when substitution data is unavailable."""
         return DefaultHouseholdConsumption._compute_target_consumption(
@@ -458,6 +467,7 @@ class CESHouseholdConsumption(HouseholdConsumption):
             consumption_weights_by_income,
             take_consumption_weights_by_income_quantile,
             tau_vat,
+            use_extended_consumption_tax,
             self.consumption_smoothing_window,
             self.consumption_smoothing_fraction,
             self.minimum_consumption_fraction,
@@ -572,6 +582,7 @@ class ExogenousHouseholdConsumption(HouseholdConsumption):
         current_time: int,
         take_consumption_weights_by_income_quantile: bool,
         tau_vat: float,
+        use_extended_consumption_tax: bool,
         prices: np.ndarray = None,  # Ignored in exogenous consumption
         initial_prices: np.ndarray = None,  # Ignored in exogenous consumption
         taxes: np.ndarray = None,  # Ignored in exogenous consumption
@@ -600,6 +611,7 @@ class ExogenousHouseholdConsumption(HouseholdConsumption):
             current_time (int): Current period
             take_consumption_weights_by_income_quantile (bool): Use income quintiles
             tau_vat (float): Value added tax rate
+            use_extended_consumption_tax (bool): Toggle for new consumption tax feature
 
         Returns:
             np.ndarray: Target consumption by household and industry
