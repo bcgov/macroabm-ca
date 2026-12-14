@@ -324,24 +324,15 @@ class Country:
         else:
             donation_augmentation = None
 
-        # Consumption tax       # TODO: follow the template from ProgressiveRate.from_pickled_class() to compartmentalize this code
-        if country_configuration.use_extended_consumption_tax and synthetic_country.consumer_tax_rates is not None:
-            # Import PST rate timeseries 
-            # TODO: Properly calculate effective PST rates for each industry (see https://fincsp.atlassian.net/browse/FREDA-455)
-            consumer_tax_all = synthetic_country.consumer_tax_rates.data
-            consumer_tax_country = consumer_tax_all[(consumer_tax_all['jurisdiction'] == 'CAN_BC')]          # NOTE: Temporarily assume all provinces follow BC rates     
-            # consumer_tax_country = consumer_tax_all[(consumer_tax_all['jurisdiction'] == country_name)]    # TODO: Use once rates for all provinces are in consumer_tax-rates.csv 
-            consumer_tax_country_year = consumer_tax_country.loc[[initial_year]] # pass index as list ensures dataframe (not a series) returned 
-
-            rates = consumer_tax_country_year["rate"].values
-            consumer_tax = ConsumerTax(
-                rates=rates,
+        if country_configuration.use_extended_consumption_tax:
+            consumer_tax = ConsumerTax.from_pickled_class(
+                country_name=country_name,
                 scale=scale,
                 increments_per_year=int(12/country_configuration.time_unit),
+                initial_year=initial_year,
                 use_PST=country_configuration.use_PST,
+                sythetic_consumer_tax_rates=synthetic_country.consumer_tax_rates.data,
             )
-
-            consumer_tax.rates_timeseries = consumer_tax_country # store complete timeseries for this country           
         else:
             consumer_tax = None
         
@@ -1712,7 +1703,7 @@ class Country:
         if self.use_extended_PIT:
             self.personal_income_tax.iterate_policies(year)
         if self.use_extended_consumption_tax:
-            self.consumer_tax.iterate_polcies(year)
+            self.consumer_tax.iterate_policies(year)
     
     def update_states_from_data(self, year:int) -> None:
         """Update individual states that rely on FIN data to the current timestep (even though the data is yearly)
