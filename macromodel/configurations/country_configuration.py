@@ -44,9 +44,10 @@ class CountryConfiguration(BaseModel):
     CH4_production_emissions_only: bool = False
 
     # Taxation
-    use_taxation_policies: bool = False                         # Off by default
-
-    # Timestep
+    use_extended_PIT: bool = False                              # Toggle for new personal income tax feature
+    use_extended_consumption_tax: bool = False                  # Toggle for new consumption tax feature
+    use_PST: bool = False                                       # Toggle for alternative consumption tax calculation
+                                                                #       (Set to True for PST and False for VAT)
     time_unit: int = 3                                          # Demo setting: 3 months per timestep = quarterly
 
     @classmethod

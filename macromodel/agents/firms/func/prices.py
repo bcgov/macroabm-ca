@@ -162,7 +162,7 @@ class DefaultPriceSetter(PriceSetter):
         Returns:
             np.ndarray: Updated prices by firm, guaranteed to be positive
         """
-        average_price_by_firm = prev_average_good_prices[current_firm_sectors]
+        average_price_by_firm = prev_average_good_prices
 
         # Demand-pull inflation
         demand_pull_inflation = np.zeros_like(prev_firm_prices)

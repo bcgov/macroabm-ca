@@ -95,6 +95,7 @@ class DefaultGrowthEstimator(GrowthEstimator):
                 expansion and negative values indicate contraction
         """
         average_price_by_firm = prev_average_good_prices[current_firm_sectors]
+        
         firm_growth_rates = np.zeros_like(prev_firm_prices)
         ind_canvas = np.logical_or(
             np.logical_and(

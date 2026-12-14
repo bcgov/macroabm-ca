@@ -260,6 +260,14 @@ class PersonalIncomeTax(ABC):
                         households.ts.current("income_rental")[hh_id] / 
                         households.states["Number of Adults"][hh_id]
                     )
+                    if debug_individuals:                       # Test rental incomes
+                        ind = [0,10,25,50,100,200,300,400]      # sample rental_incomes
+                        if i in ind:
+                            print(
+                                f"i {i} ind_rental {individuals_taxable_income_rental[i]} "
+                                f"hh_id {hh_id} hh_rental {households.ts.current("income_rental")[hh_id]} "
+                                f"n_adults {households.states["Number of Adults"][hh_id]}"
+                            )
 
             individuals_taxable_income[i] = (
                 individuals_taxable_income_employment[i] +
