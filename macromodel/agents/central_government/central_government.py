@@ -283,6 +283,7 @@ class CentralGovernment(Agent):
         individuals_personal_income_tax_adjustment: np.ndarray,
         firm_consumer_tax_paid: np.ndarray,
         tau_vat: np.ndarray,
+        extra_production_taxes: float = 0.0,
     ) -> None:
         """Calculate all tax revenues for the current period.
 
@@ -317,9 +318,12 @@ class CentralGovernment(Agent):
         """
         debug = False   # Diagnostic
         
-        # Taxes on production
+        # Taxes on production (plus any extra production-tax cash the policies levy on
+        # firms this period, e.g. the OBPS charge in "cash" mode, so it is revenue here
+        # exactly as it is a cost on the firms' side).
         self.ts.taxes_production.append(
-            [np.sum(taxes_less_subsidies_rates[current_firm_industries] * current_firm_production * current_firm_price)]
+            [np.sum(taxes_less_subsidies_rates[current_firm_industries] * current_firm_production * current_firm_price)
+             + float(extra_production_taxes)]
         )
 
         # Household consumption taxes

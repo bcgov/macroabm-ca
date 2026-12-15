@@ -123,6 +123,7 @@ class DefaultHouseholdConsumption(HouseholdConsumption):
         taxes: np.ndarray = None,  # Ignored in default consumption
         initial_taxes: np.ndarray = None,  # Ignored in default consumption
         bundle_matrix: np.ndarray = None,  # Ignored in default consumption
+        **kwargs,  # absorbs income_tax / employee_social_insurance_tax / employee_income / financial_income
     ) -> np.ndarray:
         """Calculate target consumption using default behavior.
 
@@ -350,6 +351,54 @@ class DefaultHouseholdConsumption(HouseholdConsumption):
         return np.maximum(0.0, target_consumption)
 
 
+class DisposableIncomeHouseholdConsumption(DefaultHouseholdConsumption):
+    """Endogenous consumption driven by after-tax DISPOSABLE income.
+
+    Identical to ``DefaultHouseholdConsumption`` (same benefit/smoothing floors, weight
+    allocation and VAT wedge) except that the income entering the consumption target is net
+    of the personal income tax and employee social-insurance contribution the government
+    levies on this household (mirrors ``CentralGovernment.compute_taxes``):
+
+        disposable = expected_income
+                     - income_tax * ((1 - employee_social_insurance_tax) * employee_income + financial_income)
+                     - employee_social_insurance_tax * employee_income
+
+    Rental income is already recorded net of income tax in ``expected_income``; social
+    transfers are untaxed and therefore retained in full. If the income components are not
+    supplied (e.g. a direct call), it falls back to gross income and reduces to the default
+    rule. It does not rescale the aggregate to any external path, so household allocation
+    preserves the (disposable-income) aggregate total.
+    """
+
+    @staticmethod
+    def disposable_income(income, employee_income, financial_income, income_tax, employee_social_insurance_tax):
+        income = np.asarray(income, dtype=float)
+        if employee_income is None or financial_income is None:
+            return income
+        employee_income = np.asarray(employee_income, dtype=float)
+        financial_income = np.asarray(financial_income, dtype=float)
+        personal_income_tax = income_tax * (
+            (1.0 - employee_social_insurance_tax) * employee_income + financial_income
+        )
+        social_contributions = employee_social_insurance_tax * employee_income
+        return np.maximum(0.0, income - personal_income_tax - social_contributions)
+
+    def compute_target_consumption(
+        self,
+        *args,
+        income,
+        employee_income=None,
+        financial_income=None,
+        income_tax=0.0,
+        employee_social_insurance_tax=0.0,
+        **kwargs,
+    ):
+        disposable = self.disposable_income(
+            income, employee_income, financial_income, income_tax, employee_social_insurance_tax
+        )
+        return super().compute_target_consumption(*args, income=disposable, **kwargs)
+
+
 class CESHouseholdConsumption(HouseholdConsumption):     
     # TODO: CESHouseholdConsumption class (used with goods substitution) has not been updated for vector tau_vat (currently not needed)
     """CES (Constant Elasticity of Substitution) household consumption implementation.
@@ -396,6 +445,7 @@ class CESHouseholdConsumption(HouseholdConsumption):
         taxes: np.ndarray = None,
         initial_taxes: np.ndarray = None,
         bundle_matrix: np.ndarray = None,
+        **kwargs,  # absorbs disposable-income inputs (ignored here)
     ) -> np.ndarray:
         """Calculate target consumption using CES substitution within bundles.
 
@@ -557,6 +607,141 @@ class CESHouseholdConsumption(HouseholdConsumption):
         return np.maximum(0.0, target_consumption)
 
 
+class CESExogenousHouseholdConsumption(CESHouseholdConsumption):
+    """Exogenous TOTAL consumption (the candidate growth baseline's household
+    demand path) split across goods with CES substitution within bundles.
+
+    ``ExogenousHouseholdConsumption`` pins the household total to the exogenous
+    path and splits it by the fixed ``consumption_weights``; that is what the
+    candidate growth baseline installs, and it silently discards any household
+    substitution bundle.  This variant keeps the same total and the same
+    income-proportional split across households, but forms the goods split
+    from ``_compute_ces_weights`` (nominal share of good i within its bundle
+    scales as p_i^-sigma, bundle totals held) so households can shift spending
+    between energy carriers when their relative prices move.  Falls back to
+    the fixed weights whenever the price/tax/bundle inputs are missing.
+    """
+
+    def compute_target_consumption(
+        self,
+        expected_inflation: float,
+        current_cpi: float,
+        initial_cpi: float,
+        historic_consumption_sum: np.ndarray,
+        saving_rates: np.ndarray,
+        income: np.ndarray,
+        household_benefits: np.ndarray,
+        consumption_weights: np.ndarray,
+        consumption_weights_by_income: np.ndarray,
+        exogenous_total_consumption: np.ndarray,
+        current_time: int,
+        take_consumption_weights_by_income_quantile: bool,
+        tau_vat: float,
+        prices: np.ndarray = None,
+        initial_prices: np.ndarray = None,
+        taxes: np.ndarray = None,
+        initial_taxes: np.ndarray = None,
+        bundle_matrix: np.ndarray = None,
+        **kwargs,
+    ) -> np.ndarray:
+        weights = consumption_weights
+        if not any(x is None for x in [prices, initial_prices, taxes, initial_taxes, bundle_matrix]):
+            weights = self._compute_ces_weights(
+                consumption_weights, prices, initial_prices, taxes, initial_taxes, bundle_matrix
+            )
+        target_consumption = np.maximum(
+            0.0,
+            (1.0 / (1 + tau_vat) * np.outer(weights, (1 - saving_rates) * income).T),
+        )
+        total = target_consumption.sum()
+        if not np.isfinite(total) or total <= 0.0:
+            return target_consumption
+        result = (
+            (1 + expected_inflation)
+            * current_cpi
+            / initial_cpi
+            * 1.0
+            / (1 + tau_vat)
+            * exogenous_total_consumption[current_time]
+            * target_consumption
+            / total
+        )
+        return apply_reference_gap(
+            self, result, current_time=current_time, income=income, current_cpi=current_cpi,
+            initial_cpi=initial_cpi, expected_inflation=expected_inflation,
+            exogenous_total_consumption=exogenous_total_consumption, tau_vat=tau_vat,
+        )
+
+
+
+def apply_reference_gap(
+    setter,
+    target: np.ndarray,
+    *,
+    current_time: int,
+    income: np.ndarray,
+    current_cpi: float,
+    initial_cpi: float,
+    expected_inflation: float,
+    exogenous_total_consumption: np.ndarray,
+    tau_vat: float,
+) -> np.ndarray:
+    """Opt-in marginal-income overlay on an exogenous household total (2026-10-30).
+
+    The exogenous setters pin the household total to a path: income only splits it across
+    households, so a higher real income cannot raise real spending.  When the linkage sets
+    ``setter.reference_gap`` (a dict, see ``M3-linkages/scripts/household_gap_prehook.py``)
+    the total is scaled by
+
+        1 + mpc x (Y - Y_ref x P / P_ref) / ((1 + VAT) x base_total)
+
+    with Y this province's total expected income this step, Y_ref the same-seed reference
+    run's at the same row (``income`` by row), P / P_ref this run's CPI over the reference
+    run's at the last completed step (``cpi`` by row), and mpc the propensity to spend the
+    gain.  Y - Y_ref x P / P_ref is the REAL income gap valued at this run's prices: a run
+    whose nominal incomes fall with its price level (the wage rule indexes offered wages
+    to expected inflation, so a cheaper basket lowers nominal incomes about one for one)
+    has no gain to spend, and a run whose incomes rise faster than its prices does.  A
+    nominal formulation (income gap plus the saving on the basket, tried first) double
+    counts the price level and ranks a higher mpc as a smaller effect.  In the reference run
+    the gap is zero, so the path is unchanged (the multiplier is forced to exactly 1 below
+    1e-9 relative gap, so a run on its own reference reproduces it bit for bit).  Inactive
+    before ``start_step`` (the row index), clipped to +/- ``cap``.  Returns ``target``
+    unchanged when no reference is set.  ``setter.reference_gap["last"]`` keeps
+    (row, nominal income gap, price gap, real gap, multiplier) for the hook's log.
+    """
+    gap = getattr(setter, "reference_gap", None)
+    if not gap:
+        return target
+    row = int(current_time)
+    if row < int(gap.get("start_step", 0)):
+        return target
+    ref_income = gap["income"]
+    ref_cpi = gap["cpi"]
+    i_row = min(row, len(ref_income) - 1)
+    c_row = min(max(row - 1, 0), len(ref_cpi) - 1)
+    y_ref = float(ref_income[i_row])
+    cpi_ref = float(ref_cpi[c_row])
+    cpi_now = float(current_cpi)
+    base = float(target.sum())
+    if (not (np.isfinite(y_ref) and np.isfinite(cpi_ref) and np.isfinite(base))
+            or base <= 0.0 or y_ref <= 0.0 or cpi_ref <= 0.0):
+        return target
+    y_now = float(np.asarray(income, dtype=float).sum())
+    rel_nominal = (y_now - y_ref) / y_ref
+    rel_price = (cpi_ref - cpi_now) / cpi_ref
+    real_gap = y_now - y_ref * cpi_now / cpi_ref
+    rel_real = real_gap / y_ref
+    if abs(rel_real) < 1e-9:
+        gap["last"] = (row, rel_nominal, rel_price, rel_real, 1.0)
+        return target
+    factor = 1.0 + float(gap.get("mpc", 0.0)) * real_gap / (1.0 + tau_vat) / base
+    cap = float(gap.get("cap", 0.25))
+    factor = min(1.0 + cap, max(1.0 - cap, factor))
+    gap["last"] = (row, rel_nominal, rel_price, rel_real, factor)
+    return target * factor
+
+
 class ExogenousHouseholdConsumption(HouseholdConsumption):
     """Exogenous household consumption implementation.
 
@@ -588,6 +773,7 @@ class ExogenousHouseholdConsumption(HouseholdConsumption):
         taxes: np.ndarray = None,  # Ignored in exogenous consumption
         initial_taxes: np.ndarray = None,  # Ignored in exogenous consumption
         bundle_matrix: np.ndarray = None,  # Ignored in exogenous consumption
+        **kwargs,  # absorbs disposable-income inputs (ignored here)
     ) -> np.ndarray:
         """Calculate target consumption using exogenous targets.
 
@@ -627,7 +813,7 @@ class ExogenousHouseholdConsumption(HouseholdConsumption):
                 ).T
             ),
         )
-        return (
+        result = (
             (1 + expected_inflation)
             * current_cpi
             / initial_cpi
@@ -636,4 +822,9 @@ class ExogenousHouseholdConsumption(HouseholdConsumption):
             * exogenous_total_consumption[current_time]
             * target_consumption
             / target_consumption.sum()
+        )
+        return apply_reference_gap(
+            self, result, current_time=current_time, income=income, current_cpi=current_cpi,
+            initial_cpi=initial_cpi, expected_inflation=expected_inflation,
+            exogenous_total_consumption=exogenous_total_consumption, tau_vat=tau_vat,
         )

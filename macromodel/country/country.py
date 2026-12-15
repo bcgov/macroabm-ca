@@ -40,6 +40,11 @@ import numpy as np
 import pandas as pd
 
 from macro_data import SyntheticCountry
+from macro_data.readers.emissions.emissions_reader import (
+    b06_oil_emission_share,
+    emission_factors_for,
+    emitting_industries_for,
+)
 from macromodel.agents.agent import Agent
 from macromodel.agents.banks.banks import Banks
 from macromodel.agents.central_bank.central_bank import CentralBank
@@ -56,6 +61,7 @@ from macromodel.exogenous.exogenous import Exogenous
 from macromodel.markets.credit_market.credit_market import CreditMarket
 from macromodel.markets.housing_market.housing_market import HousingMarket
 from macromodel.markets.labour_market.labour_market import LabourMarket
+from macromodel.policy.output_based_price_system_can import OutputBasedPriceSystemCAN
 from macromodel.rest_of_the_world import RestOfTheWorld
 from macromodel.util.get_histogram import get_histogram
 
@@ -68,6 +74,38 @@ from macromodel.policy.personal_income_tax import PersonalIncomeTaxCredit
 from macromodel.policy.consumer_tax import ConsumerTax
 
 from macromodel.policy.state_augmentation import StateAugmentation
+
+# Ceiling on the OBPS per-unit charge, as a multiple of the good's own price.
+#
+# This is a POLITICAL-ECONOMY bound, not merely a numerical guard.  A carbon charge that
+# more than doubled the price of a good would not survive: the pricing regime would be
+# changed before firms paid it, so a model that lets the charge run past that point is
+# projecting a policy that would not exist.  Capping is the more realistic assumption.
+#
+# It also happens to make the per-sector normalisation safe.  Dividing the sector's OBPS
+# cost by that sector's own production is the economically right per-unit charge, but the
+# denominator can approach zero and send the quotient to absurd values (measured:
+# 3.18e+07 against prices of order 10).  That was invisible while the charge only informed
+# price-setting -- which is multiplied by price_setting_speed_cp = 0 -- but is fatal once
+# it feeds realised input costs, where it produced NaNs in goods-market clearing.
+#
+# The cap is logged when it binds: frequent binding means the denominator is degenerate
+# and the sector's production path needs attention, not the cap.
+_OBPS_MAX_TAX_PRICE_MULTIPLE = 2.0
+
+
+def _housing_services_in_household_io(synthetic_country) -> bool:
+    """Household housing services (paid + imputed rent) already inside IO household
+    consumption of sector L, so GDP must not add housing-market rents a second time.
+
+    Set on the data object by the data build (Clean Build: macro_data/can2022), or, for a
+    data file built before the flag existed, by env HOUSING_SERVICES_IN_HOUSEHOLD_IO=1
+    (the linkage sets it from config). Default False: GDP unchanged.
+    """
+    import os
+    if bool(getattr(synthetic_country, "housing_services_in_household_io", False)):
+        return True
+    return os.environ.get("HOUSING_SERVICES_IN_HOUSEHOLD_IO", "").strip().lower() in ("1", "true", "yes")
 
 class Country:
     """A complete national economy with interacting agents and markets.
@@ -127,6 +165,7 @@ class Country:
     assume_zero_noise: bool
     configuration: CountryConfiguration
 
+
     def __init__(
         self,
         country_name: str,
@@ -152,8 +191,10 @@ class Country:
         add_emissions: bool = False,
         emission_factors_lcu: Optional[np.ndarray] = None,
         emitting_indices: Optional[np.ndarray] = None,
+        b06_oil_emission_share: Optional[float] = None,
         emission_factors_lcu_ch4: Optional[np.ndarray] = None,
         emitting_indices_ch4: Optional[np.ndarray] = None,
+        obps: Optional[OutputBasedPriceSystemCAN] = None,
         personal_income_tax: Optional[PersonalIncomeTax] = None,
         consumer_tax: Optional[ConsumerTax] = None,
         donation_augmentation: Optional[StateAugmentation] = None,
@@ -220,15 +261,24 @@ class Country:
         self.assume_zero_growth = assume_zero_growth
         self.assume_zero_noise = assume_zero_noise
         self.running_multiple_countries = running_multiple_countries
+        self.housing_services_in_household_io = False
+
         self.configuration = configuration
 
         # Emissions
         self.add_emissions = add_emissions
         self.emission_factors_lcu = emission_factors_lcu
         self.emitting_indices = emitting_indices
+        self.b06_oil_emission_share = b06_oil_emission_share
         self.emission_factors_lcu_ch4 = emission_factors_lcu_ch4
         self.emitting_indices_ch4 = emitting_indices_ch4
         self.use_emission_multiplier = self.configuration.use_emission_multiplier
+
+        self.obps = obps
+        self.use_obps_reg = self.configuration.use_obps_reg
+        self.extra_marginal_taxes_firm = np.zeros(self.firms.n_industries)
+        # Exogenous OBPS sequestration wedge; see set_emissions_capture.
+        self._emissions_capture: dict[int, float] | None = None
 
         # Taxation
         self.use_extended_PIT = self.configuration.use_extended_PIT
@@ -278,19 +328,44 @@ class Country:
         """
         scale = synthetic_country.scale
 
-        emission_industries = ["B05a", "B05b", "B05c", "C19"]
-        add_emissions = all([industry in industries for industry in emission_industries])
+        # Scheme-aware emitting sectors: the legacy 43-code split or the OECD-50
+        # (2022 base) B05/B06/C19 with the value-weighted merged oil-and-gas factor.
+        emission_industries = (
+            emitting_industries_for(list(industries))
+            if synthetic_country.emission_factors is not None
+            else None
+        )
+        add_emissions = emission_industries is not None
 
         if add_emissions:
             emitting_indices = np.array([list(industries).index(industry) for industry in emission_industries])
-            emission_factors_lcu = synthetic_country.emission_factors.emissions_array
+            emission_factors_lcu = emission_factors_for(
+                emission_industries, synthetic_country.emission_factors.emissions_array
+            )
+            _b06_share = (
+                b06_oil_emission_share(synthetic_country.emission_factors.emissions_array)
+                if len(emission_industries) == 3
+                else None
+            )
         else:
             emitting_indices = None
             emission_factors_lcu = None
+            _b06_share = None
 
         if synthetic_country.emission_factors_ch4 is not None:
-            emission_factors_lcu_ch4 = synthetic_country.emission_factors_ch4.emission_factors
-            emitting_indices_ch4 = synthetic_country.emission_factors_ch4.emitting_indices
+            _ch4 = synthetic_country.emission_factors_ch4
+            emission_factors_lcu_ch4 = np.asarray(_ch4.emission_factors, dtype=float)
+            emitting_indices_ch4 = _ch4.emitting_indices
+            if not getattr(_ch4, "annualised", False):
+                # Pickles built before 2026-10-28 divided annual inventory methane by ONE
+                # period's production, so their factors are periods-per-year too large.
+                _months = float(getattr(synthetic_country, "time_unit", None) or 3.0)
+                _ppy = 12.0 / _months
+                emission_factors_lcu_ch4 = emission_factors_lcu_ch4 / _ppy
+                logging.warning(
+                    "CH4 factors in the pickled %s data are on a per-period production "
+                    "denominator; rescaled by 1/%.0f to annual (rebuild the pickle to "
+                    "silence this).", country_name, _ppy)
         else:
             emission_factors_lcu_ch4 = None
             emitting_indices_ch4 = None
@@ -437,6 +512,7 @@ class Country:
             government_entities=government_entities,
             households=households,
             industry_vectors=synthetic_country.industry_data["industry_vectors"],
+            housing_services_in_household_io=_housing_services_in_household_io(synthetic_country),
             exogenous=exogenous,
         )
 
@@ -480,7 +556,20 @@ class Country:
         else:
             ts = None
 
-        return cls(
+        obps = None
+        if add_emissions and country_configuration.use_obps_reg:
+            # obps_data may be None: the raw-data OBPS tables are no longer required.
+            # The linkage's policy prehook writes the price schedule and benchmark
+            # table from the policies database before the first charge.
+            obps = OutputBasedPriceSystemCAN(
+                country_name=country_name,
+                industries=list(industries),
+                obps_data=getattr(synthetic_country, "obps_data", None),
+                initial_year=initial_year,
+            )
+
+        firms._industry_names = list(industries)  # needed by the PMD hook
+        instance = cls(
             country_name=country_name,
             scale=scale,
             individuals=individuals,
@@ -504,12 +593,17 @@ class Country:
             add_emissions=add_emissions,
             emission_factors_lcu=emission_factors_lcu,
             emitting_indices=emitting_indices,
+            b06_oil_emission_share=_b06_share,
             emission_factors_lcu_ch4=emission_factors_lcu_ch4,
             emitting_indices_ch4=emitting_indices_ch4,
+            obps=obps,
             personal_income_tax=personal_income_tax,
             consumer_tax=consumer_tax,
             donation_augmentation=donation_augmentation,
         )
+        # Housing services already inside IO household consumption of L -> rents not added to GDP again.
+        instance.housing_services_in_household_io = _housing_services_in_household_io(synthetic_country)
+        return instance
 
     def reset(self, configuration: CountryConfiguration) -> None:
         """Reset the country economy to its initial state.
@@ -618,6 +712,132 @@ class Country:
             )
         )
 
+    def set_emissions_capture(self, capture_by_industry: "dict[int, float] | None") -> None:
+        """Set an exogenous CO2e capture wedge for the OBPS (tonnes per PERIOD).
+
+        Represents a sequestration program (e.g. Pathways CCS) whose captured
+        tonnes reduce the emissions the OBPS charges the sector for. The wedge
+        lives only in the OBPS cost expression: the emissions time series, the
+        reference-window baseline and the coverage threshold all stay gross --
+        see ``OutputBasedPriceSystemCAN.compute_obps``.
+
+        Args:
+            capture_by_industry: {industry index: tonnes CO2e captured per
+                simulation period (quarter)}, or None to clear the wedge.
+        """
+        self._emissions_capture = dict(capture_by_industry) if capture_by_industry else None
+
+    @property
+    def obps_charge_mode(self) -> str:
+        # getattr: configurations pickled before the field existed.
+        return str(getattr(self.configuration, "obps_charge_mode", "markup") or "markup").lower()
+
+    def _obps_emission_inputs(self) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        """Current-period CO2e (+CH4) input and capital emissions and the exogenous
+        capture wedge, per industry, as the OBPS consumes them."""
+        input_em_ch4 = self.firms.ts.current("inputs_emissions_ch4")
+        if input_em_ch4 is None:
+            input_em_ch4 = np.zeros_like(self.firms.ts.current("inputs_emissions"))
+        capital_em_ch4 = self.firms.ts.current("capital_emissions_ch4")
+        if capital_em_ch4 is None:
+            capital_em_ch4 = np.zeros_like(self.firms.ts.current("capital_emissions"))
+        # getattr: checkpoints saved before the capture wedge existed have no
+        # _emissions_capture attribute (the pre-obps_data shim precedent).
+        capture = getattr(self, "_emissions_capture", None)
+        sequestered = None
+        if capture:
+            sequestered = np.zeros(self.firms.n_industries)
+            for _idx, _tonnes in capture.items():
+                sequestered[int(_idx)] = float(_tonnes)
+        return (self.firms.ts.current("inputs_emissions") + input_em_ch4,
+                self.firms.ts.current("capital_emissions") + capital_em_ch4,
+                sequestered)
+
+    def obps_cash_charge_by_firm(self) -> np.ndarray:
+        """The period's OBPS charge as a production tax on the emitting firms.
+
+        Uses the period's REALISED emissions (C3) and production (C1): the charge per
+        industry is allocated to that industry's firms by their production share.
+        Positive = paid, negative = rebate. Recorded per industry on
+        ``obps_cash_by_industry`` for reporting.
+        """
+        n_ind = self.firms.n_industries
+        self.obps_cash_by_industry = np.zeros(n_ind)
+        if not (self.use_obps_reg and self.obps is not None and self.obps_charge_mode == "cash"):
+            return np.zeros(len(self.firms.states["Industry"]))
+        input_em, capital_em, sequestered = self._obps_emission_inputs()
+        production = np.asarray(self.firms.ts.current("production"), dtype=float)
+        cost = self.obps.compute_charge(production, input_em, capital_em, sequestered)
+        self.obps_cash_by_industry = cost
+        ind = np.asarray(self.firms.states["Industry"])
+        ind_prod = np.bincount(ind, weights=production, minlength=n_ind)
+        share = np.divide(production, ind_prod[ind], out=np.zeros_like(production),
+                          where=ind_prod[ind] > 0)
+        return cost[ind] * share
+
+    def update_extra_taxes(self, record_obps_reference: bool = True) -> None:
+        """Compute extra marginal taxes for firms from active policy instruments.
+
+        Currently supports the Output-Based Pricing System (OBPS). The sectoral
+        tax cost is divided by production to obtain a per-unit marginal cost that
+        is added to the sector average price seen by firms during price-setting
+        and input-demand calculations.
+
+        Args:
+            record_obps_reference: If True, accumulate 2017–2019 reference
+                emission data (should be True only in the planning phase).
+        """
+        self.extra_marginal_taxes_firm = np.zeros(self.firms.n_industries)
+
+        if self.use_obps_reg and self.obps is None:
+            logging.warning(
+                "use_obps_reg is True for %s but no OBPS object is set — OBPS has no effect.",
+                self.country_name,
+            )
+
+        if self.use_obps_reg and self.obps is not None:
+            input_em, capital_em, sequestered = self._obps_emission_inputs()
+            sectoral_tax = self.obps.compute_obps(
+                use_obps_reg=self.use_obps_reg,
+                record_obps_reference=record_obps_reference,
+                production=self.firms.ts.current("production"),
+                input_em=input_em,
+                capital_em=capital_em,
+                initial_production=self.firms.ts.initial("production"),
+                sequestered=sequestered,
+            )
+            if self.obps_charge_mode == "cash":
+                # The charge is levied as a production tax on the emitting firms at
+                # the end of the period (see update_firm_financials); buyers see no
+                # markup.
+                return
+            self.extra_marginal_taxes_firm = np.divide(
+                sectoral_tax,
+                self.firms.ts.current("production"),
+                out=np.zeros_like(sectoral_tax),
+                where=self.firms.ts.current("production") != 0,
+            )
+            # A negative rebate cannot bring the effective sector price below zero.
+            self.extra_marginal_taxes_firm = np.maximum(
+                -self.economy.ts.current("good_prices"),
+                self.extra_marginal_taxes_firm,
+            )
+
+            # Ceiling on the positive side (see _OBPS_MAX_TAX_PRICE_MULTIPLE).  Logged
+            # rather than applied silently: if this binds often, the denominator is
+            # degenerate and the sector's production path needs looking at, not the cap.
+            _prices = np.asarray(self.economy.ts.current("good_prices"), dtype=float)
+            _cap = _OBPS_MAX_TAX_PRICE_MULTIPLE * np.abs(_prices)
+            _n_capped = int((self.extra_marginal_taxes_firm > _cap).sum())
+            if _n_capped:
+                logging.warning(
+                    "OBPS (%s): per-unit charge capped at %.1fx price for %d sector(s); "
+                    "max uncapped %.4g vs cap %.4g.",
+                    self.country_name, _OBPS_MAX_TAX_PRICE_MULTIPLE, _n_capped,
+                    float(np.max(self.extra_marginal_taxes_firm)), float(np.max(_cap)),
+                )
+            self.extra_marginal_taxes_firm = np.minimum(self.extra_marginal_taxes_firm, _cap)
+
     def clear_labour_market(self) -> None:
         """Execute labor market clearing.
 
@@ -638,6 +858,9 @@ class Country:
         Computes expected profits, asset values, benefits, and other metrics
         used by agents in their planning decisions.
         """
+        if self.add_emissions:
+            self.update_extra_taxes(record_obps_reference=True)
+
         # Firms estimate profits
         self.firms.ts.expected_profits.append(
             self.firms.compute_estimated_profits(
@@ -659,6 +882,7 @@ class Country:
             self.firms.compute_expected_capital_inputs_stock_value(
                 current_good_prices=self.economy.ts.current("good_prices"),
                 estimated_inflation=self.economy.ts.current("estimated_ppi_inflation")[0],
+                extra_marginal_taxes=self.extra_marginal_taxes_firm,
             )
         )
 
@@ -763,6 +987,7 @@ class Country:
                     current_estimated_ppi_inflation=self.economy.ts.current("estimated_ppi_inflation")[0],
                     previous_average_good_prices=self.economy.ts.current("good_prices"),
                     ppi_during=self.exogenous.national_accounts_during["PPI (Value)"].values.flatten(),
+                    extra_marginal_taxes=self.extra_marginal_taxes_firm,
                 )
             )
 
@@ -770,6 +995,7 @@ class Country:
         self.firms.ts.unconstrained_target_intermediate_inputs.append(
             self.firms.compute_unconstrained_demand_for_intermediate_inputs(
                 good_prices=self.economy.ts.current("good_prices"),
+                extra_taxes=self.extra_marginal_taxes_firm,
             )
         )
         self.firms.ts.unconstrained_target_intermediate_inputs_costs.append(
@@ -780,6 +1006,7 @@ class Country:
         self.firms.ts.unconstrained_target_capital_inputs.append(
             self.firms.compute_unconstrained_demand_for_capital_inputs(
                 good_prices=self.economy.ts.current("good_prices"),
+                extra_taxes=self.extra_marginal_taxes_firm,
             )
         )
         self.firms.ts.unconstrained_target_capital_inputs_costs.append(
@@ -913,6 +1140,7 @@ class Country:
                 expected_firm_profits=self.firms.ts.current("expected_profits"),
                 expected_bank_profits=self.banks.ts.current("expected_profits"),
                 cpi=self.economy.ts.current("cpi")[0],
+                wage_cpi=self.wage_price_index(),
                 expected_inflation=self.economy.ts.current("estimated_cpi_inflation")[0],
                 income_taxes=self.central_government.states["Income Tax"],
                 tau_firm=self.central_government.states["Profit Tax"],
@@ -958,6 +1186,8 @@ class Country:
                 assume_zero_growth=self.assume_zero_growth,
                 prices=self.firms.ts.current("price"),
                 initial_prices=self.firms.ts.initial("price"),
+                income_tax=self.central_government.states["Income Tax"],
+                employee_social_insurance_tax=self.central_government.states["Employee Social Insurance Tax"],
                 taxes=current_additional_taxes,
                 initial_taxes=initial_additional_taxes,
             )
@@ -974,6 +1204,7 @@ class Country:
                 ].values.flatten(),
                 tau_cf=self.central_government.states["Capital Formation Tax"],
                 assume_zero_growth=self.assume_zero_growth,
+                good_prices=self.economy.ts.current("good_prices"),
             )
         )
 
@@ -1144,6 +1375,7 @@ class Country:
             exchange_rate_usd_to_lcu=self.exchange_rate_usd_to_lcu,
             previous_good_prices=self.economy.ts.current("good_prices"),
             expected_inflation=self.economy.ts.current("estimated_ppi_inflation")[0],
+            extra_marginal_taxes=self.extra_marginal_taxes_firm,
         )
         self.households.prepare_goods_market_clearing(
             exchange_rate_usd_to_lcu=self.exchange_rate_usd_to_lcu,
@@ -1296,6 +1528,7 @@ class Country:
         self.firms.ts.gross_fixed_capital_formation.append(
             self.firms.compute_gross_fixed_capital_formation(
                 current_good_prices=self.economy.ts.current("good_prices"),
+                extra_marginal_taxes=self.extra_marginal_taxes_firm,
             )
         )
 
@@ -1303,6 +1536,7 @@ class Country:
         # Update input costs and production metrics
         self.firms.update_total_newly_bought_costs(
             current_good_prices=self.economy.ts.current("good_prices"),
+            extra_marginal_taxes=self.extra_marginal_taxes_firm,
         )
 
         # Execute and record productivity investment after capital purchases are known
@@ -1313,6 +1547,7 @@ class Country:
         self.firms.ts.production_nominal.append(
             self.firms.compute_nominal_production(
                 current_good_prices=self.economy.ts.current("good_prices"),
+                extra_marginal_taxes=self.extra_marginal_taxes_firm,
             )
         )
 
@@ -1323,7 +1558,7 @@ class Country:
             income_taxes=self.central_government.states["Income Tax"],
             employee_social_insurance_tax=self.central_government.states["Employee Social Insurance Tax"],
             employer_social_insurance_tax=self.central_government.states["Employer Social Insurance Tax"],
-            cpi=self.economy.ts.current("cpi")[0],
+            cpi=self.wage_price_index(),
             use_extended_PIT=self.use_extended_PIT,
             individuals_personal_income_tax_paid=self.individuals.ts.current("personal_income_tax_paid"),
             individuals_personal_income_tax_adjustment=self.individuals.ts.current("personal_income_tax_adjustment"),
@@ -1334,8 +1569,11 @@ class Country:
             readjusted_factors = (
                 self.emission_factors_lcu / self.economy.ts.current("good_prices")[self.emitting_indices]
             )
+            # CH4 is producer-based (tCO2e per base-year LCU of the emitting sector's
+            # own production, applied to its real output in Firms.update_emissions), so
+            # the factors are passed unadjusted -- no division by the good's price.
             readjusted_factors_ch4 = (
-                self.emission_factors_lcu_ch4 / self.economy.ts.current("good_prices")[self.emitting_indices_ch4]
+                np.asarray(self.emission_factors_lcu_ch4, dtype=float)
                 if self.emission_factors_lcu_ch4 is not None
                 else None
             )
@@ -1345,30 +1583,35 @@ class Country:
                 use_emission_multiplier=self.use_emission_multiplier,
                 readjusted_factors_ch4=readjusted_factors_ch4,
                 emitting_indices_ch4=self.emitting_indices_ch4,
+                b06_oil_emission_share=self.b06_oil_emission_share,
             )
 
         self.firms.ts.used_intermediate_inputs.append(self.firms.compute_used_intermediate_inputs())
         self.firms.ts.used_intermediate_inputs_costs.append(
             self.firms.compute_used_intermediate_inputs_costs(
                 current_good_prices=self.economy.ts.current("good_prices"),
+                extra_marginal_taxes=self.extra_marginal_taxes_firm,
             )
         )
         self.firms.ts.used_capital_inputs.append(self.firms.compute_used_capital_inputs())
         self.firms.ts.used_capital_inputs_costs.append(
             self.firms.compute_used_capital_inputs_costs(
                 current_good_prices=self.economy.ts.current("good_prices"),
+                extra_marginal_taxes=self.extra_marginal_taxes_firm,
             )
         )
         self.firms.ts.inventory.append(self.firms.compute_inventory())
         self.firms.ts.inventory_nominal.append(
             self.firms.compute_nominal_inventory(
                 current_good_prices=self.economy.ts.current("good_prices"),
+                extra_marginal_taxes=self.extra_marginal_taxes_firm,
             )
         )
         self.firms.ts.intermediate_inputs_stock.append(self.firms.compute_intermediate_inputs_stock())
         self.firms.ts.intermediate_inputs_stock_value.append(
             self.firms.compute_intermediate_inputs_stock_value(
                 current_good_prices=self.economy.ts.current("good_prices"),
+                extra_marginal_taxes=self.extra_marginal_taxes_firm,
             )
         )
         self.firms.ts.intermediate_inputs_stock_industry.append(
@@ -1378,6 +1621,7 @@ class Country:
         self.firms.ts.capital_inputs_stock_value.append(
             self.firms.compute_capital_inputs_stock_value(
                 current_good_prices=self.economy.ts.current("good_prices"),
+                extra_marginal_taxes=self.extra_marginal_taxes_firm,
             )
         )
         self.firms.ts.capital_inputs_stock_industry.append(self.firms.ts.current("capital_inputs_stock").sum(axis=0))
@@ -1390,6 +1634,10 @@ class Country:
             self.firms.compute_taxes_paid_on_production(
                 taxes_less_subsidies_rates=self.central_government.states["Taxes Less Subsidies Rates"],
             )
+            # OBPS in "cash" mode: the emitting firms pay the period's charge (or
+            # receive the rebate) as a production tax, so it reaches profits, unit
+            # costs, deposits and -- through taxes_production -- government revenue.
+            + self.obps_cash_charge_by_firm()
         )
         if self.use_extended_consumption_tax:               # Apply consumption tax to firm intermediate input consumption
             self.firms.ts.consumer_tax_paid.append(
@@ -1403,11 +1651,18 @@ class Country:
 
         self.firms.ts.profits.append(self.firms.compute_profits())
         self.firms.ts.unit_costs.append(self.firms.compute_unit_costs())
-        self.firms.ts.corporate_taxes_paid.append(
-            self.firms.compute_corporate_taxes_paid(
-                tau_firm=self.central_government.states["Profit Tax"],
+        # opt-in Productivity Mega Deduction tax base (None -> base = profits).
+        self._pmd_tax_base = self._pmd_taxable_profits()
+        if self._pmd_tax_base is None:
+            self.firms.ts.corporate_taxes_paid.append(
+                self.firms.compute_corporate_taxes_paid(
+                    tau_firm=self.central_government.states["Profit Tax"],
+                )
             )
-        )
+        else:
+            self.firms.ts.corporate_taxes_paid.append(
+                self.central_government.states["Profit Tax"] * np.maximum(0.0, self._pmd_tax_base)
+            )
 
         # D2. FIRM BALANCE SHEETS
         self.firms.ts.gross_operating_surplus_mixed_income.append(
@@ -1417,6 +1672,7 @@ class Country:
         self.firms.ts.equity.append(
             self.firms.compute_equity(
                 current_good_prices=self.economy.ts.current("good_prices"),
+                extra_marginal_taxes=self.extra_marginal_taxes_firm,
             )
         )
 
@@ -1438,6 +1694,7 @@ class Country:
                 firm_profits=self.firms.ts.current("profits"),
                 bank_profits=self.banks.ts.current("profits"),
                 cpi=self.economy.ts.current("cpi")[0],
+                wage_cpi=self.wage_price_index(),
                 income_taxes=self.central_government.states["Income Tax"],
                 tau_firm=self.central_government.states["Profit Tax"],
                 use_extended_PIT=self.use_extended_PIT,
@@ -1517,6 +1774,7 @@ class Country:
             emitting_indices=self.emitting_indices,
             readjusted_factors_ch4=readjusted_factors_ch4,
             emitting_indices_ch4=self.emitting_indices_ch4,
+            b06_oil_emission_share=self.b06_oil_emission_share,
         )
         self.households.update_wealth(
             housing_data=self.housing_market.states["properties"],
@@ -1608,7 +1866,10 @@ class Country:
             current_bank_profits=self.banks.ts.current("profits"),
             current_firm_production=self.firms.ts.current("production"),
             current_firm_price=self.firms.ts.current("price"),
-            current_firm_profits=self.firms.ts.current("profits"),
+            # PMD: government taxes the same base the firms paid on.
+            current_firm_profits=(self.firms.ts.current("profits")
+                                  if getattr(self, "_pmd_tax_base", None) is None
+                                  else self._pmd_tax_base),
             current_firm_industries=self.firms.states["Industry"],
             taxes_less_subsidies_rates=self.central_government.states["Taxes Less Subsidies Rates"],
             current_household_new_real_wealth=self.households.ts.current("investment"),
@@ -1619,6 +1880,7 @@ class Country:
             individuals_personal_income_tax_adjustment = self.individuals.ts.current("personal_income_tax_adjustment"),
             firm_consumer_tax_paid=self.firms.ts.current("consumer_tax_paid"),
             tau_vat=tau_vat,
+            extra_production_taxes=float(np.sum(getattr(self, "obps_cash_by_industry", 0.0))),
         )
 
         # General government fields
@@ -1657,8 +1919,10 @@ class Country:
             ),
             taxes_on_products=self.central_government.ts.current("taxes_on_products")[0],
             taxes_on_production=self.central_government.ts.current("taxes_production")[0],
-            rent_paid=self.economy.ts.current("total_real_rent_paid")[0],
-            rent_imputed=self.economy.ts.current("total_imp_rent_paid")[0],
+            rent_paid=0.0 if self.housing_services_in_household_io else self.economy.ts.current("total_real_rent_paid")[0],
+            rent_imputed=(
+                0.0 if self.housing_services_in_household_io else self.economy.ts.current("total_imp_rent_paid")[0]
+            ),
             hh_consumption=self.households.ts.current("total_consumption")[0],
             gov_consumption=self.government_entities.ts.current("total_consumption")[0],
             change_in_inventories=self.firms.ts.current("total_inventory_change").sum()
@@ -1671,9 +1935,13 @@ class Country:
             imports=self.economy.ts.current("imports").sum(),
             operating_surplus=self.firms.ts.current("gross_operating_surplus_mixed_income").sum(),
             wages=self.firms.ts.current("total_wage").sum(),
-            rent_received=self.economy.ts.current("total_real_rent_rec")[0]
+            rent_received=0.0
+            if self.housing_services_in_household_io
+            else self.economy.ts.current("total_real_rent_rec")[0]
             + self.central_government.ts.current("taxes_rental_income")[0],
-            central_government_rent_received=self.central_government.ts.current("total_rent_received")[0],
+            central_government_rent_received=(
+                0.0 if self.housing_services_in_household_io else self.central_government.ts.current("total_rent_received")[0]
+            ),
             running_multiple_countries=self.running_multiple_countries,
         )
     
@@ -2001,6 +2269,105 @@ class Country:
                     for i in range(len(self.historic(field))):
                         logging.error(self.historic(field)[i].shape)
     
+    def _pmd_taxable_profits(self):
+        """PMD tax base for this step, or None when the experiment is off.
+
+        Also advances the PMD step counter and switches on the desired-capital hook, so
+        it runs whenever PMD_EPS > 0 even with PMD_TAX off (the base then equals profits).
+        """
+        from macromodel.policy import pmd
+
+        cfg = pmd.config()
+        if cfg is None:
+            return None
+        state = getattr(self, "_pmd_state", None)
+        if state is None:
+            state = self._pmd_state = pmd.PMDCountryState(
+                cfg, self.firms._industry_names, self.country_name)
+        base = state.taxable_profits(
+            self.firms,
+            good_prices=np.asarray(self.economy.ts.current("good_prices"), dtype=float),
+            profits=self.firms.ts.current("profits"),
+            tau=float(self.central_government.states["Profit Tax"]),
+        )
+        return base if cfg.tax else None
+
+    def apply_investment_tax_credit(self, credits_by_industry: dict[int, float],
+                                    steps_per_year: int) -> None:
+        """Refund investment tax credits to firms, via the production-tax channel.
+
+        A refundable ITC is cash back to the investing firm. The model has no direct
+        firm-transfer instrument, but ``Taxes Less Subsidies Rates`` is a per-industry rate
+        on production value where a NEGATIVE value is a subsidy -- and it flows through
+        taxes paid, into profits, into deposits, which is the cash-flow effect an ITC has.
+
+        APPROXIMATION, stated plainly: the credit is a capital subsidy and this delivers it
+        as a production subsidy of equal value. The dollar amount transferred is right; its
+        incidence is not. A firm receives it in proportion to output rather than to what it
+        built, so within sector D the split across firms differs from reality. Sector-level
+        cash flow -- what this is for -- is unaffected by that.
+
+        The rate is set from LAGGED production value, since the current period's is not yet
+        known when taxes are computed. The realised transfer is logged so the two can be
+        compared rather than assumed equal.
+
+        Args:
+            credits_by_industry: {industry index: credit in $ per YEAR}.
+            steps_per_year: model steps per year, to convert to a per-step transfer.
+        """
+        base = getattr(self, "_itc_base_rates", None)
+        rates = self.central_government.states["Taxes Less Subsidies Rates"]
+        if base is None:
+            base = self._itc_base_rates = np.array(rates, dtype=float, copy=True)
+        # Start from the untouched rates each time, so credits never accumulate across
+        # milestones -- the failure mode that made the capacity floor keep stale values.
+        new_rates = np.array(base, copy=True)
+        if not credits_by_industry:
+            self.central_government.states["Taxes Less Subsidies Rates"] = new_rates
+            return
+
+        industry = np.asarray(self.firms.states["Industry"])
+        prod = np.asarray(self.firms.ts.current("production"), dtype=float).ravel()
+        price = np.asarray(self.firms.ts.current("price"), dtype=float).ravel()
+        applied = {}
+        for idx, credit_per_year in credits_by_industry.items():
+            sel = industry == idx
+            value = float((prod[sel] * price[sel]).sum())
+            if not np.isfinite(value) or value <= 0.0 or credit_per_year <= 0.0:
+                continue
+            per_step = float(credit_per_year) / max(int(steps_per_year), 1)
+            new_rates[idx] = base[idx] - per_step / value
+            applied[idx] = (per_step, value, new_rates[idx])
+        self.central_government.states["Taxes Less Subsidies Rates"] = new_rates
+        if applied:
+            logging.getLogger(__name__).info(
+                "investment tax credit: %s",
+                {i: {"per_step_$": round(c, 1), "prod_value": round(v, 1),
+                     "net_rate": round(r, 6)} for i, (c, v, r) in applied.items()},
+            )
+
+    def wage_price_index(self) -> float:
+        """The price index nominal wages are paid at (2026-10-30, opt-in partial indexation).
+
+        Shipped: the current CPI, so a change in the price level reaches every pay cheque one
+        for one within the quarter (real wages are set by the wage rule; a cheaper basket
+        therefore leaves real income unchanged).  With ``wage_cpi_indexation`` = a in [0, 1)
+        and ``wage_cpi_lag`` = L quarters set on the country (the linkage sets them after
+        build / restore), wages are paid at a x CPI_t + (1 - a) x CPI_{t-L}: only the share a
+        of a price-level change reaches wages within the quarter, the rest after L quarters,
+        so a price cut raises real incomes for L quarters.  Used for employee income
+        (expected and realised) and the firms' wage bill; social benefits stay on the CPI.
+        """
+        cpi_now = float(self.economy.ts.current("cpi")[0])
+        a = getattr(self, "wage_cpi_indexation", None)
+        if a is None or float(a) >= 1.0:
+            return cpi_now
+        lag = max(1, int(getattr(self, "wage_cpi_lag", 4) or 4))
+        hist = self.economy.ts.historic("cpi")
+        n = len(hist)
+        cpi_lag = float(np.asarray(hist[max(0, n - 1 - lag)]).ravel()[0])
+        return float(a) * cpi_now + (1.0 - float(a)) * cpi_lag
+
     def shallow_output(self) -> pd.DataFrame:
         """Create summary DataFrame of key economic indicators.
 
@@ -2020,6 +2387,10 @@ class Country:
             "Profits": self.firms.total_profits(),
             "Capital Bought": self.firms.total_capital_bought(),
             "Household Consumption": self.households.total_consumption(),
+            # Total expected income of households by row (the income the consumption setter
+            # splits the exogenous total by); the household reference-gap overlay reads it
+            # from a reference run (2026-10-30).
+            "Household Expected Income": self.households.ts.get_aggregate("expected_income"),
             "Government Consumption": self.government_entities.total_consumption(),
             "Taxes on Products": self.central_government.total_taxes(),
             "Imports": self.economy.total_imports(),
@@ -2032,7 +2403,107 @@ class Country:
             "Consumption Expansion Loan Debt": self.households.consumption_loan_debt(),
             "Mortgage Debt": self.households.mortgage_debt(),
             "Central Bank Policy Rate": self.central_bank.ts.get_aggregate("policy_rate"),
+            # GDP. The shallow summary carried none of the three measures, so provincial
+            # GDP had to be reconstructed from components -- and the reconstruction is
+            # exactly where mixed real/nominal units bite.
+            "GDP Output": self.economy.ts.get_aggregate("gdp_output"),
+            "GDP Expenditure": self.economy.ts.get_aggregate("gdp_expenditure"),
+            "GDP Income": self.economy.ts.get_aggregate("gdp_income"),
+            # NAMING TRAP, preserved for compatibility: the "CPI" key above is the price
+            # LEVEL (economy.ts.cpi), not a rate, despite coming from a method called
+            # `total_cpi_inflation`. The rate is a separate series and is added here
+            # explicitly so nobody has to know that.
+            "CPI Inflation Rate": self.economy.ts.get_aggregate("cpi_inflation"),
+            "PPI Inflation Rate": self.economy.ts.get_aggregate("ppi_inflation"),
         }
+
+        # Real GDP by DOUBLE DEFLATION: real value added = real gross output minus real
+        # intermediate inputs, and the GDP deflator is nominal value added over that.
+        #
+        # This previously deflated nominal GDP by the CPI, which is wrong whenever consumer
+        # prices and value-added prices diverge -- and under an energy transition they do,
+        # in opposite directions. Higher input prices compress nominal value added AND
+        # raise consumer prices, so CPI-deflation counted the same shock twice. Measured on
+        # the 2050 CER runs: Net-zero real gross output was +8.1% and every province's real
+        # output rose, yet CPI-deflation reported real GDP at -19.9% nationally and -64.2%
+        # for New Brunswick. Double deflation gives +7.7% and +8.8%. The reported figure was
+        # 88% price index and 12% economics, and it inverted the sign of the headline
+        # result.
+        #
+        # Double deflation needs no choice of price index, which is the point: it is the
+        # national-accounts standard for exactly this reason. Real quantities here are in
+        # base-year prices (initial prices ~1 across industries), so the two sums are
+        # commensurable and their difference is constant-price value added.
+        #
+        # The deflator is applied to all three measures so Output, Expenditure and Income
+        # stay comparable; it is exported as `GDP Deflator` so the derivation is auditable.
+        # `CPI` is still exported, so the old CPI-deflated series can be reconstructed by
+        # anyone who wants it -- but it should not be called real GDP.
+        # VALUATION BASIS. The deflator's numerator is nominal GROSS VALUE ADDED, not
+        # nominal GDP. Nominal GDP nets out taxes on production and adds taxes on products
+        # and rent (see `compute_gdp`), so dividing it by a value-added-only denominator
+        # would put those wedges in the numerator alone. That is harmless only while the
+        # wedge is a stable share of GDP, and it is not: net product taxes reach 14.3% of
+        # GDP under Net-zero against 12.3% under Current Measures, because carbon revenue
+        # is scenario-dependent. Mixing the bases understated Net-zero's 2050 real GDP by
+        # 1.5pp (+7.7% instead of +9.2%), with no material effect before 2040.
+        #
+        # Both sides use the same series `compute_gdp` uses for its first two terms --
+        # gross output at current prices and USED intermediate consumption -- so the
+        # deflator is exactly the price of value added on the producers'-price, used
+        # basis. `used_intermediate_inputs` (real) pairs with `used_intermediate_inputs_costs`
+        # (nominal); the BOUGHT series would differ by input inventory change and would not
+        # match the GDP identity.
+        #
+        # Taxes and rent are then deflated implicitly at the value-added rate when the
+        # index is applied to nominal GDP. Deflating net product taxes by the taxed
+        # products' own price indices would be more rigorous, but needs a deflator choice
+        # per component and is well beyond what this diagnostic export warrants.
+        try:
+            production = np.asarray(self.firms.ts.historic("production"), dtype=float)
+            price = np.asarray(self.firms.ts.historic("price"), dtype=float)
+            used = np.asarray(self.firms.ts.historic("used_intermediate_inputs"), dtype=float)
+            used_cost = np.asarray(
+                self.firms.ts.historic("used_intermediate_inputs_costs"), dtype=float
+            )
+            n = min(len(production), len(price), len(used), len(used_cost))
+
+            real_output = np.nansum(production[:n].reshape(n, -1), axis=1)
+            real_intermediates = np.nansum(used[:n].reshape(n, -1), axis=1)
+            nominal_output = np.nansum((price[:n] * production[:n]).reshape(n, -1), axis=1)
+            nominal_intermediates = np.nansum(used_cost[:n].reshape(n, -1), axis=1)
+
+            real_va = real_output - real_intermediates
+            nominal_va = nominal_output - nominal_intermediates
+
+            m = n
+            deflator = np.full(m, np.nan)
+            np.divide(nominal_va, real_va, out=deflator,
+                      where=(real_va > 0) & (nominal_va > 0))
+
+            if m and np.isfinite(deflator[0]) and deflator[0] > 0:
+                index = deflator / deflator[0]
+                # Pad to the length of the other columns, which is set by the GDP series,
+                # NOT by the firm histories used to build the deflator -- they can differ
+                # by a step and a short column would misalign the exported frame.
+                target_len = len(np.asarray(data_dict["GDP Output"], dtype=float).ravel())
+                data_dict["GDP Deflator"] = np.concatenate(
+                    [index[:target_len], np.full(max(0, target_len - m), np.nan)]
+                )
+                for measure in ("Output", "Expenditure", "Income"):
+                    nom = np.asarray(data_dict[f"GDP {measure}"], dtype=float).ravel()
+                    k = min(len(nom), m)
+                    real = np.full(len(nom), np.nan)
+                    # NaN, not zero, where the deflator is undefined. Real value added is
+                    # non-positive in a thin province whose real intermediate inputs exceed
+                    # its real gross output (observed for PEI), which is not economically
+                    # meaningful; a zero there would read as a measurement rather than as
+                    # missing data.
+                    real[:k] = np.divide(nom[:k], index[:k], out=np.full(k, np.nan),
+                                         where=index[:k] > 0)
+                    data_dict[f"GDP {measure} Real"] = real
+        except Exception:  # noqa: BLE001 - derived series must not break the export
+            pass
 
         if self.add_emissions:
             data_dict["Firm Input Emissions"] = self.firms.get_total_inputs_emissions()
@@ -2070,6 +2541,7 @@ class Country:
         Returns:
             pd.DataFrame: DataFrame containing GDP measures and their components
         """
+        housing_scope = lambda values: np.zeros_like(values) if self.housing_services_in_household_io else values
         data_dict = {
             # GDP Output Approach Components
             "GDP_Output": self.economy.ts.get_aggregate("gdp_output"),
@@ -2077,8 +2549,8 @@ class Country:
             "-Total_Intermediate_Consumption": self.economy.ts.get_aggregate("total_intermediate_consumption"),
             "+Taxes_on_Products": self.central_government.ts.get_aggregate("taxes_on_products"),
             "-Taxes_on_Production": self.central_government.ts.get_aggregate("taxes_production"),
-            "+Total_Real_Rent_Paid": self.economy.ts.get_aggregate("total_real_rent_paid"),
-            "+Total_Imputed_Rent_Paid": self.economy.ts.get_aggregate("total_imp_rent_paid"),
+            "+Total_Real_Rent_Paid": housing_scope(self.economy.ts.get_aggregate("total_real_rent_paid")),
+            "+Total_Imputed_Rent_Paid": housing_scope(self.economy.ts.get_aggregate("total_imp_rent_paid")),
             # GDP Expenditure Approach Components
             "GDP_Expenditure": self.economy.ts.get_aggregate("gdp_expenditure"),
             "+Household_Consumption": self.households.ts.get_aggregate("total_consumption"),
@@ -2087,15 +2559,15 @@ class Country:
             "+Gross_Fixed_Capital_Formation": self.economy.ts.get_aggregate("total_gross_fixed_capital_formation"),
             "+Exports": self.economy.ts.get_aggregate("total_exports"),
             "-Imports": self.economy.ts.get_aggregate("total_imports"),
-            "+Rent_Paid": self.economy.ts.get_aggregate("total_real_rent_paid"),
-            "+Rent_Imputed": self.economy.ts.get_aggregate("total_imp_rent_paid"),
+            "+Rent_Paid": housing_scope(self.economy.ts.get_aggregate("total_real_rent_paid")),
+            "+Rent_Imputed": housing_scope(self.economy.ts.get_aggregate("total_imp_rent_paid")),
             # GDP Income Approach Components
             "GDP_Income": self.economy.ts.get_aggregate("gdp_income"),
             "+Operating_Surplus": self.firms.ts.get_aggregate("gross_operating_surplus_mixed_income"),
             "+Wages": self.firms.ts.get_aggregate("total_wage"),
-            "+Rent_Received": self.economy.ts.get_aggregate("total_real_rent_rec"),
-            "+Central_Government_Rent_Received": self.central_government.ts.get_aggregate("total_rent_received"),
-            "+Central_Government_Rental_Taxes": self.central_government.ts.get_aggregate("taxes_rental_income"),
+            "+Rent_Received": housing_scope(self.economy.ts.get_aggregate("total_real_rent_rec")),
+            "+Central_Government_Rent_Received": housing_scope(self.central_government.ts.get_aggregate("total_rent_received")),
+            "+Central_Government_Rental_Taxes": housing_scope(self.central_government.ts.get_aggregate("taxes_rental_income")),
             "+Central_Government_Product_Taxes": self.central_government.ts.get_aggregate("taxes_on_products"),
             # Additional Value Added Components
             "Total_Gross_Value_Added": self.economy.ts.get_aggregate("total_gross_value_added"),
@@ -2115,6 +2587,8 @@ class Country:
             "Total_Gross_Value_Added_RSTU": self.economy.ts.get_aggregate("total_gross_value_added_rstu"),
         }
 
+        data_dict["Memo_Real_Rent_Paid"] = self.economy.ts.get_aggregate("total_real_rent_paid")
+        data_dict["Memo_Imputed_Rent_Paid"] = self.economy.ts.get_aggregate("total_imp_rent_paid")
         return pd.DataFrame(data_dict)
 
     @property
@@ -2128,6 +2602,7 @@ class Country:
         Returns:
             pd.DataFrame: DataFrame containing GDP measures and their components
         """
+        housing_scope = lambda values: np.zeros_like(values) if self.housing_services_in_household_io else values
         data_dict = {
             # GDP Output Approach Components
             "GDP_Output": self.economy.ts.get_aggregate("gdp_output"),
@@ -2135,8 +2610,8 @@ class Country:
             "-Total_Intermediate_Consumption": self.economy.ts.get_aggregate("total_intermediate_consumption"),
             "+Taxes_on_Products": self.central_government.ts.get_aggregate("taxes_on_products"),
             "-Taxes_on_Production": self.central_government.ts.get_aggregate("taxes_production"),
-            "+Total_Real_Rent_Paid": self.economy.ts.get_aggregate("total_real_rent_paid"),
-            "+Total_Imputed_Rent_Paid": self.economy.ts.get_aggregate("total_imp_rent_paid"),
+            "+Total_Real_Rent_Paid": housing_scope(self.economy.ts.get_aggregate("total_real_rent_paid")),
+            "+Total_Imputed_Rent_Paid": housing_scope(self.economy.ts.get_aggregate("total_imp_rent_paid")),
             # GDP Expenditure Approach Components
             "GDP_Expenditure": self.economy.ts.get_aggregate("gdp_expenditure"),
             "+Household_Consumption": self.households.ts.get_aggregate("total_consumption"),
@@ -2145,15 +2620,15 @@ class Country:
             "+Gross_Fixed_Capital_Formation": self.economy.ts.get_aggregate("total_gross_fixed_capital_formation"),
             "+Exports": self.economy.ts.get_aggregate("total_exports"),
             "-Imports": self.economy.ts.get_aggregate("total_imports"),
-            "+Rent_Paid": self.economy.ts.get_aggregate("total_real_rent_paid"),
-            "+Rent_Imputed": self.economy.ts.get_aggregate("total_imp_rent_paid"),
+            "+Rent_Paid": housing_scope(self.economy.ts.get_aggregate("total_real_rent_paid")),
+            "+Rent_Imputed": housing_scope(self.economy.ts.get_aggregate("total_imp_rent_paid")),
             # GDP Income Approach Components
             "GDP_Income": self.economy.ts.get_aggregate("gdp_income"),
             "+Operating_Surplus": self.firms.ts.get_aggregate("gross_operating_surplus_mixed_income"),
             "+Wages": self.firms.ts.get_aggregate("total_wage"),
-            "+Rent_Received": self.economy.ts.get_aggregate("total_real_rent_rec"),
-            "+Central_Government_Rent_Received": self.central_government.ts.get_aggregate("total_rent_received"),
-            "+Central_Government_Rental_Taxes": self.central_government.ts.get_aggregate("taxes_rental_income"),
+            "+Rent_Received": housing_scope(self.economy.ts.get_aggregate("total_real_rent_rec")),
+            "+Central_Government_Rent_Received": housing_scope(self.central_government.ts.get_aggregate("total_rent_received")),
+            "+Central_Government_Rental_Taxes": housing_scope(self.central_government.ts.get_aggregate("taxes_rental_income")),
             "+Central_Government_Product_Taxes": self.central_government.ts.get_aggregate("taxes_on_products"),
             # Additional Value Added Components
             "Total_Gross_Value_Added": self.economy.ts.get_aggregate("total_gross_value_added"),
@@ -2173,6 +2648,8 @@ class Country:
             "Total_Gross_Value_Added_RSTU": self.economy.ts.get_aggregate("total_gross_value_added_rstu"),
         }
 
+        data_dict["Memo_Real_Rent_Paid"] = self.economy.ts.get_aggregate("total_real_rent_paid")
+        data_dict["Memo_Imputed_Rent_Paid"] = self.economy.ts.get_aggregate("total_imp_rent_paid")
         return pd.DataFrame(data_dict)
 
     @property

@@ -31,6 +31,14 @@ class ExogenousCountryData:
         if inflation is None:
             inflation = readers.world_bank.get_inflation(country_name)
 
+        # Province-level CPI override (StatsCan); no-op when no provincial data exists.
+        provincial_macro = getattr(readers, "provincial_macro", None)
+        if provincial_macro is not None and provincial_macro.has_region(country_name):
+            inflation = inflation.copy()
+            inflation["CPI Inflation"] = provincial_macro.override(
+                country_name, "cpi_inflation", inflation["CPI Inflation"]
+            )
+
         national_accounts_growth = readers.get_national_accounts_growth(country_name)
 
         if proxy_country is None:
@@ -49,9 +57,16 @@ class ExogenousCountryData:
             quarter,
         )
 
-        labour_stats = prepare_labour_stats(country_name, readers)
+        labour_stats = prepare_labour_stats(country_name, readers, base_year=year)
 
         house_price_index = readers.oecd_econ.get_house_price_index(country_name)
+
+        # Province-level nominal house-price-growth override (StatsCan NHPI).
+        if provincial_macro is not None and provincial_macro.has_region(country_name):
+            house_price_index = house_price_index.copy()
+            house_price_index["Nominal House Price Index Growth"] = provincial_macro.override(
+                country_name, "hpi_nominal_growth", house_price_index["Nominal House Price Index Growth"]
+            )
 
         return cls(
             country_name=country_name,
@@ -88,11 +103,24 @@ class ExogenousCountryData:
         return country_data
 
 
-def prepare_labour_stats(country_name: Country, readers: DataReaders):
+def prepare_labour_stats(country_name: Country, readers: DataReaders, base_year: Optional[int] = None):
     labour_stats = readers.imf_reader.get_labour_stats(country_name)
     vacancy_rate = readers.oecd_econ.get_vacancy_rate(country_name)
     participation_rate = readers.world_bank.get_participation_rate(country_name)
     unemployment_rate = readers.world_bank.get_unemployment_rate(country_name)
+
+    # Province-level unemployment-rate and vacancy-rate overrides (StatsCan LFS + JVWS).
+    provincial_macro = getattr(readers, "provincial_macro", None)
+    if provincial_macro is not None and provincial_macro.has_region(country_name):
+        unemployment_rate = unemployment_rate.copy()
+        unemployment_rate["Unemployment Rate"] = provincial_macro.override(
+            country_name, "unemployment_rate", unemployment_rate["Unemployment Rate"]
+        )
+        vacancy_rate = vacancy_rate.copy()
+        vacancy_rate["Vacancy Rate"] = provincial_macro.override(
+            country_name, "vacancy_rate", vacancy_rate["Vacancy Rate"]
+        )
+
     if labour_stats is None:
         labour_stats = pd.concat(
             (
@@ -112,6 +140,19 @@ def prepare_labour_stats(country_name: Country, readers: DataReaders):
             axis=1,
         )
     labour_stats = labour_stats.ffill(axis=0)
+
+    # The labour series (WB unemployment/participation, OECD vacancies) can end before a later
+    # base year (e.g. it ends ~2021-Q1 while the 2022 base needs 2022-Q1, and the model indexes
+    # the base quarter directly in Exogenous.__init__). When the base quarter is missing, hold the
+    # last observation flat forward past the base year so the base quarter and simulation horizon
+    # exist. Gated on the base quarter being absent, so earlier base years (2014) are unchanged.
+    if (
+        base_year is not None
+        and len(labour_stats.index) > 0
+        and pd.Timestamp(base_year, 1, 1) not in labour_stats.index
+    ):
+        extended_index = pd.date_range(labour_stats.index.min(), pd.Timestamp(base_year + 25, 10, 1), freq="QS")
+        labour_stats = labour_stats.reindex(labour_stats.index.union(extended_index)).ffill()
 
     labour_stats.rename(
         columns={
