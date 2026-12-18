@@ -1475,7 +1475,6 @@ class Households(Agent):
         emitting_indices: Optional[np.ndarray] = None,
         readjusted_factors_ch4: Optional[np.ndarray] = None,
         emitting_indices_ch4: Optional[np.ndarray] = None,
-        use_emission_multiplier: bool = False,
         b06_oil_emission_share: Optional[float] = None,
     ) -> None:
         """Update consumption and investment outcomes.

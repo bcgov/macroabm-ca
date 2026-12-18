@@ -106,6 +106,11 @@ def observed_labour_force_index(n_quarters: int, province: Optional[str] = None,
         raise FileNotFoundError(
             f"{_LABOUR_INDEX_JSON} not found; rebuild with scripts/build_labour_force_index.py")
     raw = json.loads(_LABOUR_INDEX_JSON.read_text())
+    # TODO: Temporary workaround for 13 jurisdictions
+    unsupported = ['CAN_YT', 'CAN_NT', 'CAN_NU' ]
+    # raw_filtered = dict.copy(raw)
+    for i in unsupported:
+        raw[i] = raw['CAN_PE']
     years = sorted(int(y) for y in next(iter(raw.values())))
     # base_year anchors quarter 0 at the SIMULATION start, not the data's first year.
     # For a base year inside the observed window (e.g. a 2022-base wrapper against the
@@ -325,9 +330,15 @@ def apply_candidate_growth_baseline(
     if labour_force_index is None and use_observed_labour_path:
         if province is None or n_quarters is None:
             raise ValueError("use_observed_labour_path=True requires `province` and `n_quarters`.")
-        labour_force_index = observed_labour_force_index(
+        # TODO: Temporary workaround for 13 jurisdictions
+        unsupported = ['CAN_YT', 'CAN_NT', 'CAN_NU' ]
+        labour_force_growth_filtered = dict.copy(labour_force_growth)
+        for i in unsupported:
+            labour_force_growth_filtered[i] = labour_force_growth['CAN_PE']
+
+        labour_force_index = observed_labour_force_index(   # TODO: switch labour_force_growth_filtered back to labour_force_growth
             n_quarters=n_quarters, province=province, uniform=uniform_labour_path,
-            post_sample_growth=labour_force_growth, growth_cap=labour_force_cap,
+            post_sample_growth=labour_force_growth_filtered, growth_cap=labour_force_cap,
             **({"base_year": labour_index_base_year}
                if labour_index_base_year is not None else {}))
 

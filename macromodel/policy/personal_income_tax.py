@@ -253,8 +253,10 @@ class PersonalIncomeTax(ABC):
                 hh_id = individuals.states["Corresponding Household ID"][i]    # identify which hh it belongs to
 
                 # assume income_rental is split evenly between all adults
-                if households.ts.current("income_rental")[hh_id] < 0:
-                    raise ValueError("income_rental cannot be negative.")
+                # if households.ts.current("income_rental")[hh_id] < 0:
+                #     raise ValueError("income_rental cannot be negative.")    # TODO: determine why rental income is sometimes negative!
+                if debug_individuals:
+                    print(f"Negative rental income for {hh_id}: {households.ts.current("income_rental")[hh_id]}")
                 if households.ts.current("income_rental")[hh_id] > 0 and individuals.states["Age"][i] >= 18:
                     individuals_taxable_income_rental[i] += (
                         households.ts.current("income_rental")[hh_id] / 

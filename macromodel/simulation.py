@@ -308,6 +308,8 @@ class Simulation:
         print(f"t: {t}, timestep: {self.timestep}")
         debug = False
 
+        self.ts.timesteps.append(np.array([self.timestep.year, self.timestep.month]))   # Store timestep timeseries
+
         # Execute pre-hooks before any iteration logic
         self.run_prehooks(self.timestep.year, self.timestep.month)
 
@@ -318,6 +320,16 @@ class Simulation:
             if getattr(country, "obps", None) is not None:
                 while country.obps.current_year < self.timestep.year:
                     country.obps.update()
+
+        # Update taxation policies for new timestep
+        if self.timestep.month == 1:
+            for country in self.countries.values():
+                country.iterate_policies(self.timestep.year)
+
+        # Update individual states that use fin data for new timestep
+        for country in self.countries.values():
+            if country.use_extended_PIT and country.country_name == 'CAN_BC':  # Only used for BC
+                country.update_states_from_data(self.timestep.year) # NOTE: incomes change every timestep - even though the donation data is yearly
 
         # self.exchange_rates.set_current_exchange_rates(current_year=self.timestep.year)
 
@@ -434,17 +446,6 @@ class Simulation:
 
         # Next month
         self.timestep.step()
-        self.ts.timesteps.append(np.array([self.timestep.year, self.timestep.month]))
-
-        # Update taxation policies for new timestep
-        if self.timestep.month == 1:
-            for country in self.countries.values():
-                country.iterate_policies(self.timestep.year)
-
-        # Update individual states that use fin data for new timestep
-        for country in self.countries.values():
-            if country.use_extended_PIT and country.country_name == 'CAN_BC':  # Only used for BC
-                country.update_states_from_data(self.timestep.year) # NOTE: incomes change every timestep - even though the donation data is yearly
 
     @property
     def aggregate_nominal_production(self) -> float:
@@ -567,45 +568,6 @@ class Simulation:
             )
         for agent in self.iter_agents():
             agent.history_limit = limit
-
-    def save_timesteps(self, h5_file: h5py.File) -> None:
-        """Save simulation timesteps to the HDF5 file metadata.
-
-        Args:
-            h5_file (h5py.File): Open HDF5 file to save to
-        """
-        group = h5_file.create_group("simulation")
-        name = "timesteps"
-        try:
-            ts_data = np.array(self.ts.historic(name))
-            self.ts.write_field_to_h5(ts_data, name, group)
-        except ValueError:
-            logging.error("inhomogeneous shape", group, name)
-            for i in range(len(self.ts.historic(name))):
-                logging.error(self.ts.historic(name)[i].shape)
-
-    def save(self, save_dir: Path | str, file_name: str):
-        """Save the complete simulation state to an HDF5 file.
-
-        Saves all simulation data including country states, market states,
-        configuration, and random seed state to a file for later analysis
-        or continuation.
-
-        Args:
-            save_dir (Path | str): Directory to save the file in
-            file_name (str): Name of the output file
-        """
-        if isinstance(save_dir, str):
-            save_dir = Path(save_dir)
-        with h5py.File(save_dir / file_name, "w") as f:
-            self.save_random_seed(f)
-            self.save_configuration(f)
-            self.save_timesteps(f)
-            # self.exchange_rates.save_to_h5(f)
-            self.rest_of_the_world.save_to_h5(f)
-            self.goods_market.save_to_h5(f)
-            for country in self.countries.values():
-                country.save_to_h5(f)
 
     def _update_row_domestic_absorption(self) -> None:
         """Real production the home economy keeps, by industry = production - exports.
@@ -904,6 +866,45 @@ class Simulation:
                     float(raw[g]), 1.0 / cap, cap, float(rel_world[g]),
                     {nm[-2:]: round(float(mult[nm][g]), 3) for nm in names})
         return mult
+
+    def save_timesteps(self, h5_file: h5py.File) -> None:
+        """Save simulation timesteps to the HDF5 file metadata.
+
+        Args:
+            h5_file (h5py.File): Open HDF5 file to save to
+        """
+        group = h5_file.create_group("simulation")
+        name = "timesteps"
+        try:
+            ts_data = np.array(self.ts.historic(name))
+            self.ts.write_field_to_h5(ts_data, name, group)
+        except ValueError:
+            logging.error("inhomogeneous shape", group, name)
+            for i in range(len(self.ts.historic(name))):
+                logging.error(self.ts.historic(name)[i].shape)
+
+    def save(self, save_dir: Path | str, file_name: str):
+        """Save the complete simulation state to an HDF5 file.
+
+        Saves all simulation data including country states, market states,
+        configuration, and random seed state to a file for later analysis
+        or continuation.
+
+        Args:
+            save_dir (Path | str): Directory to save the file in
+            file_name (str): Name of the output file
+        """
+        if isinstance(save_dir, str):
+            save_dir = Path(save_dir)
+        with h5py.File(save_dir / file_name, "w") as f:
+            self.save_random_seed(f)
+            self.save_configuration(f)
+            self.save_timesteps(f)
+            # self.exchange_rates.save_to_h5(f)
+            self.rest_of_the_world.save_to_h5(f)
+            self.goods_market.save_to_h5(f)
+            for country in self.countries.values():
+                country.save_to_h5(f)
 
     def save_selective(self, countries, agents, save_dir: Path | str, file_name: str):
         """Save the complete simulation state to an HDF5 file.

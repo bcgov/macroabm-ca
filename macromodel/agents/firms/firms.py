@@ -1646,9 +1646,8 @@ class Firms(Agent):
         )
 
     def compute_unconstrained_demand_for_intermediate_inputs(
-            self, 
-            good_prices: np.ndarray,
-        ) -> np.ndarray:
+        self, good_prices: np.ndarray, extra_taxes: Optional[np.ndarray] = None
+    ) -> np.ndarray:
         """Calculate unconstrained demand for intermediate inputs.
 
         Determines optimal intermediate input requirements without
@@ -1660,6 +1659,7 @@ class Firms(Agent):
 
         Args:
             good_prices (np.ndarray): Current prices for inputs
+            extra_taxes (np.ndarray, optional): Additional taxes on inputs. Defaults to None.
 
         Returns:
             np.ndarray: Unconstrained intermediate input demand for each firm
@@ -1673,6 +1673,7 @@ class Firms(Agent):
             initial_production=self.ts.initial("production"),
             previous_good_prices=good_prices,
             substitution_bundle_matrix=self.substitution_bundles,
+            extra_taxes=extra_taxes,
         )
 
     def compute_unconstrained_demand_for_intermediate_inputs_value(
@@ -1696,9 +1697,8 @@ class Firms(Agent):
         )
 
     def compute_unconstrained_demand_for_capital_inputs(
-            self, 
-            good_prices: np.ndarray, 
-        ) -> np.ndarray:
+        self, good_prices: np.ndarray, extra_taxes: Optional[np.ndarray] = None
+    ) -> np.ndarray:
         """Calculate unconstrained demand for capital inputs.
 
         Determines optimal capital input requirements without
@@ -1710,6 +1710,7 @@ class Firms(Agent):
 
         Args:
             good_prices: np.ndarray
+            extra_taxes (np.ndarray, optional): Additional taxes on inputs. Defaults to None.
 
         Returns:
             np.ndarray: Unconstrained capital input demand for each firm

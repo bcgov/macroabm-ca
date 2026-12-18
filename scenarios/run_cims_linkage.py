@@ -1842,6 +1842,9 @@ def build_simulation(
     firm_unit_cost_change_growth: float | None = None,
     firm_unit_cost_window: int | None = None,
     labour_index_base_year: int | None = None,
+    use_extended_PIT: bool = False,
+    use_extended_consumption_tax: bool = False,
+    use_PST: bool = False,
 ) -> Simulation:
     """Build a provincial Simulation, optionally with the candidate growth baseline.
 
@@ -2114,6 +2117,12 @@ def build_simulation(
         logger.info(
             "Trade temperature overridden: trade_temperature=%s (shipped 0.0)", trade_temperature,
         )
+
+    # Taxation
+    for province in CANADIAN_PROVINCES:
+        config.country_configurations[province].use_extended_PIT = use_extended_PIT
+        config.country_configurations[province].use_extended_consumption_tax = use_extended_consumption_tax
+        config.country_configurations[province].use_PST = use_PST
 
     sim = Simulation.from_datawrapper(datawrapper=data, simulation_configuration=config)
     if origin_shortfall_signal is not None and float(origin_shortfall_signal) > 0.0:

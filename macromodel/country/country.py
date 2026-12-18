@@ -325,7 +325,7 @@ class Country:
 
         Returns:
             Country: Initialized country economy
-        """
+        """          
         scale = synthetic_country.scale
 
         # Scheme-aware emitting sectors: the legacy 43-code split or the OECD-50
@@ -400,8 +400,14 @@ class Country:
             donation_augmentation = None
 
         if country_configuration.use_extended_consumption_tax:
+            unsupported = ['CAN_YT', 'CAN_NT', 'CAN_NU']
+            if country_name in unsupported:
+                country_name_filtered = 'CAN_PE'    # TODO: Fix - Temporarily chose a small province - just for testing purposes
+            else:
+                country_name_filtered = country_name
+
             consumer_tax = ConsumerTax.from_pickled_class(
-                country_name=country_name,
+                country_name=country_name_filtered,
                 scale=scale,
                 increments_per_year=int(12/country_configuration.time_unit),
                 initial_year=initial_year,
@@ -537,8 +543,13 @@ class Country:
         )
 
         if country_configuration.use_extended_PIT:
+            unsupported = ['CAN_YT', 'CAN_NT', 'CAN_NU']
+            if country_name in unsupported:
+                country_name_filtered = 'CAN_PE'    # TODO: Fix - Temporarily chose a small province - just for testing purposes
+            else:
+                country_name_filtered = country_name
             personal_income_tax = ProgressiveRate.from_pickled_class(
-                country_name=country_name,
+                country_name=country_name_filtered,
                 scale=scale,
                 increments_per_year=int(12/country_configuration.time_unit),
                 initial_year=initial_year,

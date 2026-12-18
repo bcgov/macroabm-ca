@@ -1,44 +1,51 @@
 Firm_ID,Industry,Industry_Name,Energy
-0,A01,"Agriculture, hunting, forestry, and fishing",non_energy
-1,B05a,Coal mining,energy
-2,B05b,Natural gas extraction,energy
-3,B05c,Petroleum crude,energy
-4,B07,"Mining and quarrying, non-energy producing products",non_energy
-5,B09,Mining support service activities,non_energy
-6,C10T12,"Food products, beverages and tobacco",energy
-7,C13T15,"Textiles, textile products, leather and footwear",energy
-8,C16,Wood and products of wood and cork,energy
-9,C17,Paper products and printing,energy
-10,C19,Coke and refined petroleum products,energy
-11,C20,Chemical and chemical products,energy
-12,C21,"Pharmaceuticals, medicinal chemical and botanical products",energy
-13,C22,Rubber and plastics products,energy
-14,C23,Other non-metallic mineral products,energy
-15,C24a,Iron and steel,energy
-16,C24b,Other basic metals,energy
-17,C25,Fabricated metal products,energy
-18,C26,"Computer, electronic and optical equipment",energy
-19,C27,Electrical equipment,energy
-20,C28,"Machinery and equipment, nec ",energy
-21,C29,"Motor vehicles, trailers and semi-trailers",energy
-22,C30,Other transport equipment,energy
-23,C31T33,Manufacturing nec; repair and installation of machinery and equipment,energy
-24,D,Electricity,energy
-25,E,"Water supply; sewerage, waste management and remediation activities",non_energy
-26,F,Construction,non_energy
-27,G,Wholesale and retail trade; repair of motor vehicles,non_energy
-28,H49,Land transport and transport via pipelines,energy
-29,H50,Water transport,energy
-30,H51,Air transport,energy
-31,H52,Warehousing and support activities for transportation,energy
-32,H53,Postal and courier activities,non_energy
-33,I,Accommodation and food service activities,non_energy
-34,J,"Publishing, audiovisual and broadcasting activities / Telecoms / IT services",non_energy
-35,K,Financial and insurance activities,non_energy
-36,L,Real estate activities,non_energy
-37,M,"Professional, scientific and technical activities",non_energy
-38,N,Administrative and support services,non_energy
-39,O,Public administration and defence; compulsory social security,non_energy
-40,P,Education,non_energy
-41,Q,Human health and social work activities,non_energy
-42,R_S,"Arts, entertainment, recreation and other",non_energy
+0,A01,"Crop and animal production, hunting and related service activities",non_energy
+1,A02,Forestry and logging,non_energy
+2,A03,Fishing and aquaculture,non_energy
+3,B05,Mining of coal and lignite,energy
+4,B06,Extraction of crude petroleum and natural gas,energy
+5,B07,Mining of metal ores,non_energy
+6,B08,Other mining and quarrying,non_energy
+7,B09,Mining support service activities,non_energy
+8,C10T12,"Food products, beverages and tobacco",non_energy
+9,C13T15,"Textiles, textile products, leather and footwear",non_energy
+10,C16,Wood and products of wood and cork,non_energy
+11,C17_18,Paper products and printing,non_energy
+12,C19,Coke and refined petroleum products,non_energy
+13,C20,Chemical and chemical products,non_energy
+14,C21,"Pharmaceuticals, medicinal chemical and botanical products",non_energy
+15,C22,Rubber and plastics products,non_energy
+16,C23,Other non-metallic mineral products,non_energy
+17,C24A,Iron and steel,non_energy
+18,C24B,Other basic metals,non_energy
+19,C25,Fabricated metal products,non_energy
+20,C26,"Computer, electronic and optical equipment",non_energy
+21,C27,Electrical equipment,non_energy
+22,C28,"Machinery and equipment, nec ",non_energy
+23,C29,"Motor vehicles, trailers and semi-trailers",non_energy
+24,C301,Building of ships and boats,non_energy
+25,C302T309,Manufacture of railway locomotives and rolling stock,non_energy
+26,C31T33,Manufacturing nec; repair and installation of machinery and equipment,non_energy
+27,D,Electricity,energy
+28,E,"Water supply; sewerage, waste management and remediation activities",non_energy
+29,F,Construction,non_energy
+30,G,Wholesale and retail trade; repair of motor vehicles,non_energy
+31,H49,Land transport and transport via pipelines,non_energy
+32,H50,Water transport,non_energy
+33,H51,Air transport,non_energy
+34,H52,Warehousing and support activities for transportation,non_energy
+35,H53,Postal and courier activities,non_energy
+36,I,Accommodation and food service activities,non_energy
+37,J58T60,Publishing activities,non_energy
+38,J61,Telecommunications,non_energy
+39,J62_63,Computer programming and information and communication,non_energy
+40,K,Financial and insurance activities,non_energy
+41,L,Real estate activities,non_energy
+42,M,"Professional, scientific and technical activities",non_energy
+43,N,Administrative and support services,non_energy
+44,O,Public administration and defence; compulsory social security,non_energy
+45,P,Education,non_energy
+46,Q,Human health and social work activities,non_energy
+47,R,"Arts, entertainment and recreation",non_energy
+48,S,Other service activities,non_energy
+49,T,Activities of households as employers; undifferentiated goods- and services-producing activities of households for own use,non_energy

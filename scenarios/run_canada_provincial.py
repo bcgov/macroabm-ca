@@ -26,31 +26,63 @@ from macro_data.configuration.region import Region
 from macromodel.configurations import CountryConfiguration, SimulationConfiguration
 from macromodel.simulation import Simulation
 
-CANADIAN_PROVINCES = [
+# CANADIAN_PROVINCES = [
+#     Region.from_code("CAN_AB", "Alberta"),
+#     Region.from_code("CAN_BC", "British Columbia"),
+#     Region.from_code("CAN_MB", "Manitoba"),
+#     Region.from_code("CAN_NB", "New Brunswick"),
+#     Region.from_code("CAN_NL", "Newfoundland and Labrador"),
+#     Region.from_code("CAN_NS", "Nova Scotia"),
+#     Region.from_code("CAN_ON", "Ontario"),
+#     Region.from_code("CAN_PE", "Prince Edward Island"),
+#     Region.from_code("CAN_QC", "Quebec"),
+#     Region.from_code("CAN_SK", "Saskatchewan"),
+# ]
+
+CANADIAN_PROVINCES = [      # TODO: switch back once 10 province pickle works
+    Region.from_code("CAN_NL", "Newfoundland and Labrador"),
+    Region.from_code("CAN_PE", "Prince Edward Island"),
+    Region.from_code("CAN_NS", "Nova Scotia"),
+    Region.from_code("CAN_NB", "New Brunswick"),
+    Region.from_code("CAN_QC", "Quebec"),
+    Region.from_code("CAN_ON", "Ontario"),
+    Region.from_code("CAN_MB", "Manitoba"),
+    Region.from_code("CAN_SK", "Saskatchewan"),
     Region.from_code("CAN_AB", "Alberta"),
     Region.from_code("CAN_BC", "British Columbia"),
-    Region.from_code("CAN_MB", "Manitoba"),
-    Region.from_code("CAN_NB", "New Brunswick"),
-    Region.from_code("CAN_NL", "Newfoundland and Labrador"),
-    Region.from_code("CAN_NS", "Nova Scotia"),
-    Region.from_code("CAN_ON", "Ontario"),
-    Region.from_code("CAN_PE", "Prince Edward Island"),
-    Region.from_code("CAN_QC", "Quebec"),
-    Region.from_code("CAN_SK", "Saskatchewan"),
+    Region.from_code("CAN_YT", "Yukon"),
+    Region.from_code("CAN_NT", "Northwest Territories"),
+    Region.from_code("CAN_NU", "Nunavut"),
 ]
 
-PROVINCE_LABELS = {
-    "CAN_AB": "Alberta",
-    "CAN_BC": "British Columbia",
-    "CAN_MB": "Manitoba",
-    "CAN_NB": "New Brunswick",
-    "CAN_NL": "Newfoundland",
-    "CAN_NS": "Nova Scotia",
-    "CAN_ON": "Ontario",
-    "CAN_PE": "PEI",
-    "CAN_QC": "Quebec",
-    "CAN_SK": "Saskatchewan",
-}
+# PROVINCE_LABELS = {
+#     "CAN_AB": "Alberta",
+#     "CAN_BC": "British Columbia",
+#     "CAN_MB": "Manitoba",
+#     "CAN_NB": "New Brunswick",
+#     "CAN_NL": "Newfoundland",
+#     "CAN_NS": "Nova Scotia",
+#     "CAN_ON": "Ontario",
+#     "CAN_PE": "PEI",
+#     "CAN_QC": "Quebec",
+#     "CAN_SK": "Saskatchewan",
+# }
+
+PROVINCE_LABELS = [      # TODO: switch back once 10 province pickle works
+    "CAN_NL", "Newfoundland and Labrador",
+    "CAN_PE", "Prince Edward Island",
+    "CAN_NS", "Nova Scotia",
+    "CAN_NB", "New Brunswick",
+    "CAN_QC", "Quebec",
+    "CAN_ON", "Ontario",
+    "CAN_MB", "Manitoba",
+    "CAN_SK", "Saskatchewan",
+    "CAN_AB", "Alberta",
+    "CAN_BC", "British Columbia",
+    "CAN_YT", "Yukon",
+    "CAN_NT", "Northwest Territories",
+    "CAN_NU", "Nunavut",
+]
 
 TreeNode = Dict[str, Any]
 

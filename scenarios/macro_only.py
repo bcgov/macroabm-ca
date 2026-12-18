@@ -116,14 +116,15 @@ def load_data(pkl_path: str | Path) -> DataWrapper:
         return DataWrapper.init_from_pickle(pkl_path)
 
 
-def build(data: DataWrapper, *, end_year: int = 2030, **changes) -> Simulation:
+def build(data: DataWrapper, *, end_year: int = 2030, user_settings: dict, **changes) -> Simulation:
     """Build a simulation from 2022Q1 to the end of ``end_year``.
 
     ``changes`` override ``BASELINE`` (any keyword of
     ``scenarios.run_cims_linkage.build_simulation``).
     """
-    settings = {**BASELINE, **changes}
+    settings = {**user_settings, **changes}
     timesteps = (end_year - START_YEAR + 1) * STEPS_PER_YEAR
+    print(f"Total timesteps {timesteps}")
     with _errors_only():
         sim = build_simulation(data, timesteps=timesteps, **settings)
     sim.national_inflation_expectation = NATIONAL_INFLATION_EXPECTATION
@@ -214,6 +215,18 @@ def industry_output(sim: Simulation) -> pd.DataFrame:
     for country in sim.countries.values():
         prod = country.firms.industry_timeseries_dataframes()["production"]
         total = prod if total is None else total.add(prod, fill_value=0.0)
+    total = total.iloc[1:].reset_index(drop=True)
+    total.index = pd.period_range(f"{START_YEAR}Q1", periods=len(total), freq="Q")
+    return total
+
+def industry_output_country(sim: Simulation, country_name: str) -> pd.DataFrame:
+    """Real production by industry, for an individual province (rows = quarters)."""
+    total = None
+    for country in sim.countries.values():
+        if country.country_name == country_name:
+            print(country_name)
+            prod = country.firms.industry_timeseries_dataframes()["production"]
+            total = prod if total is None else total.add(prod, fill_value=0.0)
     total = total.iloc[1:].reset_index(drop=True)
     total.index = pd.period_range(f"{START_YEAR}Q1", periods=len(total), freq="Q")
     return total

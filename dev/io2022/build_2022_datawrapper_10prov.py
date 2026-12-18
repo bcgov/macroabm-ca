@@ -25,8 +25,15 @@ from macro_data import DataWrapper, configuration_utils
 from macro_data.configuration.countries import Country as CountryCode
 from macro_data.configuration.region import Region
 
+# import sys
+# sys.path.insert(0, str(Path(__file__).resolve().parent / "household_prototype"))
+# from _paths import raw_data_root  # configurable raw-data root (env / root raw_data/ / legacy dev/raw_data)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INPUT_PATH = REPO_ROOT / "dev" / "raw_data_10prov"
+# INPUT_PATH = REPO_ROOT / "dev" / "raw_data_10prov"
+INPUT_PATH = REPO_ROOT / "raw_data"
+print(f"INPUT_PATH {INPUT_PATH} exists: {INPUT_PATH.exists()}")
+# INPUT_PATH = raw_data_root(REPO_ROOT)  # <root>/{hfcs, can_2022, icio}; override via $MACROABM_RAW_DATA
 PKL_PATH = REPO_ROOT / "dev" / "pkl_files" / "io2022_10prov_2022.pkl"
 # Validated national Canadian household file (SFS-2023 donor transplant + CIS-2022 income
 # + SHS-2023 consumption). With --canadianized-households every province samples this
