@@ -14,6 +14,7 @@ The implementation handles:
 - Activity status impacts
 """
 
+from __future__ import annotations
 from abc import ABC, abstractmethod
 
 import numpy as np
@@ -53,6 +54,8 @@ class IncomeSetter(ABC):
         dividend_payout_ratio: float,
         income_taxes: float,
         tau_firm: float,
+        use_extended_PIT: bool,
+        personal_income_tax_adjustment: np.ndarray,
     ) -> np.ndarray:
         """Calculate expected future income for individuals.
 
@@ -69,6 +72,9 @@ class IncomeSetter(ABC):
             dividend_payout_ratio (float): Share of profits paid as dividends
             income_taxes (float): Personal income tax rate
             tau_firm (float): Corporate tax rate
+            use_extended_PIT (bool): Toggle for new personal income tax feature
+            personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                paid for personal income tax with amount owed
 
         Returns:
             np.ndarray: Expected income by individual
@@ -88,6 +94,8 @@ class IncomeSetter(ABC):
         dividend_payout_ratio: float,
         income_taxes: float,
         tau_firm: float,
+        use_extended_PIT: bool,
+        personal_income_tax_adjustment: np.ndarray,
     ) -> np.ndarray:
         """Calculate current period income for individuals.
 
@@ -103,6 +111,9 @@ class IncomeSetter(ABC):
             dividend_payout_ratio (float): Share of profits paid as dividends
             income_taxes (float): Personal income tax rate
             tau_firm (float): Corporate tax rate
+            use_extended_PIT (bool): Toggle for new personal income tax feature
+            personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                paid for personal income tax with amount owed
 
         Returns:
             np.ndarray: Current income by individual
@@ -140,6 +151,9 @@ class DefaultIncomeSetter(IncomeSetter):
         dividend_payout_ratio: float,
         income_taxes: float,
         tau_firm: float,
+        use_extended_PIT: bool,
+        personal_income_tax_adjustment: np.ndarray,
+        wage_cpi: float | None = None,
     ) -> np.ndarray:
         """Calculate expected future income for individuals.
 
@@ -165,6 +179,9 @@ class DefaultIncomeSetter(IncomeSetter):
             dividend_payout_ratio (float): Share of profits paid as dividends
             income_taxes (float): Personal income tax rate
             tau_firm (float): Corporate tax rate
+            use_extended_PIT (bool): Toggle for new personal income tax feature
+            personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                paid for personal income tax with amount owed
 
         Returns:
             np.ndarray: Expected income by individual
@@ -173,7 +190,11 @@ class DefaultIncomeSetter(IncomeSetter):
 
         # Employed individuals
         emp_ind = current_individual_activity_status == ActivityStatus.EMPLOYED
-        income[emp_ind] = (1 + expected_inflation) * cpi * current_wage[emp_ind]
+        if use_extended_PIT:
+            current_wage_reconciled = current_wage - personal_income_tax_adjustment
+            income[emp_ind] = (1 + expected_inflation) * (cpi if wage_cpi is None else wage_cpi) * current_wage_reconciled[emp_ind]
+        else:
+            income[emp_ind] = (1 + expected_inflation) * (cpi if wage_cpi is None else wage_cpi) * current_wage[emp_ind]
 
         # Unemployed individuals
         unemp_ind = current_individual_activity_status == ActivityStatus.UNEMPLOYED
@@ -183,24 +204,34 @@ class DefaultIncomeSetter(IncomeSetter):
         nea_ind = current_individual_activity_status == ActivityStatus.NOT_ECONOMICALLY_ACTIVE
         income[nea_ind] = 0.0
 
-        # Firm investors
+        # Firm investors                # NOTE: no individual agents observed with this status
         firm_inv_ind = current_individual_activity_status == ActivityStatus.FIRM_INVESTOR
         income[firm_inv_ind] = (
             dividend_payout_ratio
-            * (1 - income_taxes)
-            * (1 - tau_firm)
+            * (1 - tau_firm)            # TODO: update for explicit corporate taxes once available 
             * np.maximum(0.0, expected_firm_profits[corr_invested_firms[firm_inv_ind]])
         )
+        if not use_extended_PIT:        # Use original tax pipeline
+            income[firm_inv_ind] *= (1 - income_taxes)
 
-        # Bank investors
+        # Bank investors                # NOTE: no individual agents observed with this status
         bank_inv_ind = current_individual_activity_status == ActivityStatus.BANK_INVESTOR
         income[bank_inv_ind] = (
             dividend_payout_ratio
-            * (1 - income_taxes)
-            * (1 - tau_firm)
+            * (1 - tau_firm)            # TODO: update for explicit corporate taxes once available
             * np.maximum(0.0, expected_bank_profits[corr_invested_banks[bank_inv_ind]])
         )
-        return (1 + expected_inflation) * cpi * individual_social_benefits + income
+        if not use_extended_PIT:        # Use original tax pipeline
+            income[bank_inv_ind] *= (1 - income_taxes)
+
+        # NOTE: (1 + expected_inflation) * cpi have already been applied to income (see line 192)
+        if use_extended_PIT:
+            individual_social_benefits_reconciled = individual_social_benefits - personal_income_tax_adjustment
+            expected_income = (1 + expected_inflation) * cpi * individual_social_benefits_reconciled + income
+        else:
+            expected_income = (1 + expected_inflation) * cpi * individual_social_benefits + income
+        
+        return expected_income
 
     def compute_income(
         self,
@@ -215,6 +246,9 @@ class DefaultIncomeSetter(IncomeSetter):
         dividend_payout_ratio: float,
         income_taxes: float,
         tau_firm: float,
+        use_extended_PIT: bool,
+        personal_income_tax_adjustment: np.ndarray,
+        wage_cpi: float | None = None,
     ) -> np.ndarray:
         """Calculate current period income for individuals.
 
@@ -238,6 +272,9 @@ class DefaultIncomeSetter(IncomeSetter):
             dividend_payout_ratio (float): Share of profits paid as dividends
             income_taxes (float): Personal income tax rate
             tau_firm (float): Corporate tax rate
+            use_extended_PIT (bool): Toggle for new personal income tax feature
+            personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                paid for personal income tax with amount owed
 
         Returns:
             np.ndarray: Current income by individual
@@ -246,7 +283,11 @@ class DefaultIncomeSetter(IncomeSetter):
 
         # Employed individuals
         emp_ind = current_individual_activity_status == ActivityStatus.EMPLOYED
-        income[emp_ind] = cpi * current_wage[emp_ind]
+        if use_extended_PIT:
+            current_wage_reconciled = current_wage - personal_income_tax_adjustment
+            income[emp_ind] = (cpi if wage_cpi is None else wage_cpi) * current_wage_reconciled[emp_ind]
+        else:
+            income[emp_ind] = (cpi if wage_cpi is None else wage_cpi) * current_wage[emp_ind]
 
         # Unemployed individuals
         unemp_ind = current_individual_activity_status == ActivityStatus.UNEMPLOYED
@@ -256,22 +297,30 @@ class DefaultIncomeSetter(IncomeSetter):
         nea_ind = current_individual_activity_status == ActivityStatus.NOT_ECONOMICALLY_ACTIVE
         income[nea_ind] = 0.0
 
-        # Firm investors
+        # Firm investors                # NOTE: no individual agents observed with this status
         firm_inv_ind = current_individual_activity_status == ActivityStatus.FIRM_INVESTOR
         income[firm_inv_ind] = (
             dividend_payout_ratio
-            * (1 - income_taxes)
-            * (1 - tau_firm)
+            * (1 - tau_firm)            # TODO: update for explicit corporate taxes once available
             * np.maximum(0.0, firm_profits[corr_invested_firms[firm_inv_ind].astype(int)])
         )
+        if not use_extended_PIT:        # Use original tax pipeline
+            income[firm_inv_ind] *= (1 - income_taxes)
 
-        # Bank investors
+        # Bank investors                # NOTE: no individual agents observed with this status
         bank_inv_ind = current_individual_activity_status == ActivityStatus.BANK_INVESTOR
         income[bank_inv_ind] = (
             dividend_payout_ratio
-            * (1 - income_taxes)
-            * (1 - tau_firm)
+            * (1 - tau_firm)            # TODO: update for explicit corporate taxes once available
             * np.maximum(0.0, bank_profits[corr_invested_banks[bank_inv_ind].astype(int)])
         )
+        if not use_extended_PIT:        # Use original tax pipeline
+            income[bank_inv_ind] *= (1 - income_taxes)
 
-        return cpi * individual_social_benefits + income
+        # NOTE: cpi have already been applied to income (see line 285)
+        if use_extended_PIT:
+            individual_social_benefits_reconciled = individual_social_benefits - personal_income_tax_adjustment
+            computed_income = cpi * individual_social_benefits_reconciled + income
+        else:
+            computed_income = cpi * individual_social_benefits + income
+        return computed_income

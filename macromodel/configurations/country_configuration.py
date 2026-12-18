@@ -34,11 +34,32 @@ class CountryConfiguration(BaseModel):
     housing_market: HousingMarketConfiguration = HousingMarketConfiguration()
     credit_market: CreditMarketConfiguration = CreditMarketConfiguration()
 
+    # Growth
     forecasting_window: int = 60
     assume_zero_growth: bool = False
     assume_zero_noise: bool = False
+
+    #Emissions
     use_emission_multiplier: bool = False
     CH4_production_emissions_only: bool = False
+    use_obps_reg: bool = False
+    # How the OBPS charge reaches the economy:
+    #   "markup": the legacy treatment -- a per-unit markup on the regulated good that
+    #             firm BUYERS see in planning and purchase costs (no cash moves, no
+    #             government revenue).
+    #   "cash":   a production tax on the EMITTING firms (allocated by production
+    #             share within the industry) -- it lowers their profits, deposits and
+    #             raises their unit costs, flows into government revenue through
+    #             taxes_production, and rebates (emissions below the benchmark) are
+    #             negative taxes. Buyers see no markup.
+    obps_charge_mode: str = "markup"
+
+    # Taxation
+    use_extended_PIT: bool = False                              # Toggle for new personal income tax feature
+    use_extended_consumption_tax: bool = False                  # Toggle for new consumption tax feature
+    use_PST: bool = False                                       # Toggle for alternative consumption tax calculation
+                                                                #       (Set to True for PST and False for VAT)
+    time_unit: int = 3                                          # Demo setting: 3 months per timestep = quarterly
 
     @classmethod
     def n_industry_default(

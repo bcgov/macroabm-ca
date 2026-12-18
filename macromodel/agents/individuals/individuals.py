@@ -23,11 +23,13 @@ Individuals are the fundamental microeconomic units that:
 - Hold investments in firms/banks
 """
 
+from __future__ import annotations
 import warnings
-from typing import Any
+from typing import Any, Optional
 
 import h5py
 import numpy as np
+import pandas as pd
 
 from macro_data import SyntheticPopulation
 from macromodel.agents.agent import Agent
@@ -36,12 +38,11 @@ from macromodel.agents.individuals.individual_properties import (
     Education,
     Gender,
 )
-from macromodel.agents.individuals.individuals_ts import create_individuals_timeseries
+from macromodel.agents.individuals.individuals_ts import create_individuals_timeseries, create_individuals_states_timeseries
 from macromodel.configurations import IndividualsConfiguration
 from macromodel.timeseries import TimeSeries
 from macromodel.util.function_mapping import functions_from_model, update_functions
 from macromodel.util.property_mapping import map_to_enum
-
 
 class Individuals(Agent):
     """Individual economic agents in the macroeconomic model.
@@ -175,6 +176,12 @@ class Individuals(Agent):
         states["Offered Wage of Accepted Job"] = np.zeros(len(states["Activity Status"]))
         states["Dividend Payout Ratio"] = 0.0
 
+        # Taxation
+        states["Credit Cost"] = np.full(len(states["Activity Status"]), {})
+
+        # Donations
+        states["Total Eligible Donations"] = np.zeros(len(states["Activity Status"]))
+
         def fillnan(x: np.ndarray) -> np.ndarray:
             return np.where(np.isnan(x), -1, x)
 
@@ -195,6 +202,9 @@ class Individuals(Agent):
             states["Corresponding Invested Bank"] = states["Corresponding Invested Bank"].astype(int)
             states["Corresponding Invested Bank"][states["Corresponding Invested Bank"] < 0] = -1
 
+        ts_states = create_individuals_states_timeseries(states)
+        ts.concat(ts_states)
+        
         return cls(country_name, all_country_names, n_industries, functions, ts, states)
 
     def reset(self, configuration: IndividualsConfiguration):
@@ -249,6 +259,8 @@ class Individuals(Agent):
         expected_inflation: float,
         income_taxes: float,
         tau_firm: float,
+        use_extended_PIT: bool,
+        wage_cpi: float | None = None,
     ) -> np.ndarray:
         """Calculate expected future income for individuals.
 
@@ -268,6 +280,7 @@ class Individuals(Agent):
             expected_inflation (float): Expected inflation rate
             income_taxes (float): Personal income tax rate
             tau_firm (float): Corporate tax rate
+            use_extended_PIT (bool): Toggle for new personal income tax feature
 
         Returns:
             np.ndarray: Expected total income by individual
@@ -275,17 +288,20 @@ class Individuals(Agent):
         return (
             self.functions["income"].compute_expected_income(
                 current_individual_activity_status=self.states["Activity Status"],
-                current_wage=self.ts.current("employee_income"),
+                current_wage=self.ts.current("employee_income") ,
                 individual_social_benefits=self.ts.current("income_from_unemployment_benefits"),
                 expected_firm_profits=expected_firm_profits,
                 corr_invested_firms=self.states["Corresponding Invested Firm"],
                 expected_bank_profits=expected_bank_profits,
                 corr_invested_banks=self.states["Corresponding Invested Bank"],
                 cpi=cpi,
+                wage_cpi=wage_cpi,
                 expected_inflation=expected_inflation,
                 dividend_payout_ratio=self.states["Dividend Payout Ratio"],
                 income_taxes=income_taxes,
                 tau_firm=tau_firm,
+                use_extended_PIT=use_extended_PIT,
+                personal_income_tax_adjustment=self.ts.current("personal_income_tax_adjustment"),
             )
         ).astype(float)
 
@@ -296,6 +312,8 @@ class Individuals(Agent):
         cpi: float,
         income_taxes: float,
         tau_firm: float,
+        use_extended_PIT: bool,
+        wage_cpi: float | None = None,
     ) -> np.ndarray:
         """Calculate current period income for individuals.
 
@@ -313,6 +331,7 @@ class Individuals(Agent):
             cpi (float): Current price index
             income_taxes (float): Personal income tax rate
             tau_firm (float): Corporate tax rate
+            use_extended_PIT (bool): Toggle for new personal income tax feature
 
         Returns:
             np.ndarray: Current total income by individual
@@ -327,15 +346,30 @@ class Individuals(Agent):
                 bank_profits=bank_profits,
                 corr_invested_banks=self.states["Corresponding Invested Bank"],
                 cpi=cpi,
+                wage_cpi=wage_cpi,
                 dividend_payout_ratio=self.states["Dividend Payout Ratio"],
                 income_taxes=income_taxes,
                 tau_firm=tau_firm,
+                use_extended_PIT=use_extended_PIT,
+                personal_income_tax_adjustment=self.ts.current("personal_income_tax_adjustment"),
             )
         ).astype(float)
 
     def update_demography(self) -> None:
-        """Update demographic variables for individuals."""
+        """Update demographic variables for individuals.
+
+        Calls, in order: population update, then the workforce entry and exit hooks.
+        The two workforce hooks previously had no call site anywhere, so no
+        implementation of them could ever fire; they are wired here. `NoAging`
+        implements all three as no-ops, so the default path is unchanged.
+        """
         self.ts.n_individuals.append(self.functions["demography"].update(self.ts.current("n_individuals")))
+        self.functions["demography"].individuals_joining_the_workforce(
+            current_individuals_activity=self.states["Activity Status"],
+        )
+        self.functions["demography"].individuals_leaving_the_workforce(
+            current_individuals_activity=self.states["Activity Status"],
+        )
 
     def save_to_h5(self, group: h5py.Group):
         """Save individual time series data to HDF5.

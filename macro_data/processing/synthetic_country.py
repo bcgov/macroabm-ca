@@ -107,11 +107,25 @@ from macro_data.processing.synthetic_population.hfcs_synthetic_population import
 from macro_data.processing.synthetic_population.synthetic_population import (
     SyntheticPopulation,
 )
+from macro_data.processing.synthetic_population.utils import reallocate_employment_by_shares
 from macro_data.readers import AGGREGATED_INDUSTRIES, ALL_INDUSTRIES, DataReaders
 from macro_data.readers.emission_fraction.emission_fraction_reader import EmissionFractions
-from macro_data.readers.emissions.emissions_reader import CH4EmissionsDataCAN, EmissionsData
+from macro_data.readers.emissions.emissions_reader import (
+    CH4EmissionsDataCAN,
+    EmissionsData,
+    emission_factors_for,
+    emission_fuel_components,
+    emitting_industries_for,
+)
 from macro_data.readers.exo_prices.exo_prices_reader import SectorExoPrices
 from macro_data.readers.exogenous_data import ExogenousCountryData
+from macro_data.readers.policy_data.obps_can_reader import OBPSCANData
+from macro_data.readers.taxation.personal_income_tax.personal_income_tax_reader import (
+    PersonalIncomeTaxBracketsData,
+    PersonalIncomeTaxNonrefundableCreditsData,
+)
+from macro_data.readers.taxation.consumer_tax.consumer_tax_reader import ConsumerTaxData
+from macro_data.readers.fin_data.donations.donation_reader import DonationData
 
 
 @dataclass
@@ -173,8 +187,13 @@ class SyntheticCountry:
     emission_factors: EmissionsData
     emission_fractions: Optional[EmissionFractions] = None
     firm_exo_prices: Optional[SectorExoPrices] = None
+    obps_data: Optional[OBPSCANData] = None
     emission_factors_ch4: Optional[CH4EmissionsDataCAN] = None
     historical_emissions_df: Optional[pd.DataFrame] = None
+    personal_income_tax_brackets: Optional[PersonalIncomeTaxBracketsData] = None
+    personal_income_tax_nonrefundable_credits: Optional[PersonalIncomeTaxNonrefundableCreditsData] = None
+    consumer_tax_rates: Optional[ConsumerTaxData] = None
+    donations: Optional[DonationData] = None 
 
     @classmethod
     def eu_synthetic_country(
@@ -253,6 +272,20 @@ class SyntheticCountry:
             exogenous_data=exogenous_country_data,
         )
 
+        # Wire the validated StatCan 36-10-0489 province x OECD-50 employment structure (if present)
+        # onto the synthetic population, replacing the HFCS (France-proxy) + output-share allocation.
+        # Done before the firms inherit population.number_employees_by_industry so the individual and
+        # firm headcounts stay consistent for the matching step. Sector wage bills are unchanged.
+        employment_shares_by_region = getattr(readers.wiod_sea, "can_2022_employment_shares", {})
+        target_shares = employment_shares_by_region.get(country)
+        if target_shares is not None:
+            reallocate_employment_by_shares(
+                individual_data=population.individual_data,
+                target_shares=target_shares,
+                n_industries=len(industries),
+                min_workers=1,
+            )
+
         firms = DefaultSyntheticFirms.from_readers(
             readers=readers,
             country_name=country,
@@ -306,14 +339,15 @@ class SyntheticCountry:
 
         housing_market = DefaultSyntheticHousingMarket(country, housing_data)
 
-        if emission_factors is not None:
-            emitting_industry_indices = np.array(
-                [list(industries).index(industry) for industry in ["B05a", "B05b", "B05c", "C19"]]
-            )
-            emission_factors_array = emission_factors.emissions_array
+        _emitting = emitting_industries_for(list(industries)) if emission_factors is not None else None
+        if _emitting is not None:
+            emitting_industry_indices = np.array([list(industries).index(industry) for industry in _emitting])
+            emission_factors_array = emission_factors_for(_emitting, emission_factors.emissions_array)
+            fuel_components = emission_fuel_components(_emitting, emission_factors.emissions_array)
         else:
             emitting_industry_indices = None
             emission_factors_array = None
+            fuel_components = None
 
         credit_market = cls.set_wealth_and_credit(
             banks=banks,
@@ -327,6 +361,7 @@ class SyntheticCountry:
             weights_by_income=weights_by_income,
             emitting_indices=emitting_industry_indices,
             emission_factors_array=emission_factors_array,
+            fuel_components=fuel_components,
         )
 
         if readers.emission_fractions is not None:
@@ -349,6 +384,28 @@ class SyntheticCountry:
             )
         else:
             emission_factors_ch4 = None
+
+        if readers.personal_income_tax_brackets is not None:
+            personal_income_tax_brackets = PersonalIncomeTaxBracketsData.from_reader(readers.personal_income_tax_brackets)
+        else:
+            personal_income_tax_brackets = None
+
+        if readers.personal_income_tax_nonrefundable_credits is not None:
+            personal_income_tax_nonrefundable_credits = PersonalIncomeTaxNonrefundableCreditsData.from_reader(
+                readers.personal_income_tax_nonrefundable_credits
+                )
+        else:
+            personal_income_tax_nonrefundable_credits = None
+
+        if readers.consumer_tax_rates is not None:
+            consumer_tax_rates = ConsumerTaxData.from_reader(readers.consumer_tax_rates)
+        else:
+            consumer_tax_rates = None
+
+        if readers.donations is not None:
+            donations = DonationData.from_reader(readers.donations)
+        else:
+            donations = None
 
         return cls(
             population=population,
@@ -378,6 +435,11 @@ class SyntheticCountry:
             firm_exo_prices=(
                 SectorExoPrices.from_reader(readers.exo_prices) if readers.exo_prices is not None else None
             ),
+            obps_data=readers.obps_can.obps_data if readers.obps_can is not None else None,
+            personal_income_tax_brackets=personal_income_tax_brackets,
+            personal_income_tax_nonrefundable_credits=personal_income_tax_nonrefundable_credits,
+            consumer_tax_rates=consumer_tax_rates,
+            donations=donations,
         )
 
     @classmethod
@@ -467,6 +529,20 @@ class SyntheticCountry:
             exogenous_data=exogenous_country_data,
         )
 
+        # Wire the validated StatCan 36-10-0489 province x OECD-50 employment structure (if present)
+        # onto the proxied synthetic population, replacing the HFCS (France-proxy) + output-share
+        # allocation. Done before the firms inherit population.number_employees_by_industry so the
+        # individual and firm headcounts stay consistent for matching. Sector wage bills are unchanged.
+        employment_shares_by_region = getattr(readers.wiod_sea, "can_2022_employment_shares", {})
+        target_shares = employment_shares_by_region.get(country)
+        if target_shares is not None:
+            reallocate_employment_by_shares(
+                individual_data=population.individual_data,
+                target_shares=target_shares,
+                n_industries=len(industries),
+                min_workers=1,
+            )
+
         firms = DefaultSyntheticFirms.from_readers(
             readers=readers,
             country_name=country,
@@ -522,14 +598,15 @@ class SyntheticCountry:
 
         housing_market = DefaultSyntheticHousingMarket(country, housing_data)
 
-        if emission_factors is not None:
-            emitting_industry_indices = np.array(
-                [list(industries).index(industry) for industry in ["B05a", "B05b", "B05c", "C19"]]
-            )
-            emission_factors_array = emission_factors.emissions_array
+        _emitting = emitting_industries_for(list(industries)) if emission_factors is not None else None
+        if _emitting is not None:
+            emitting_industry_indices = np.array([list(industries).index(industry) for industry in _emitting])
+            emission_factors_array = emission_factors_for(_emitting, emission_factors.emissions_array)
+            fuel_components = emission_fuel_components(_emitting, emission_factors.emissions_array)
         else:
             emitting_industry_indices = None
             emission_factors_array = None
+            fuel_components = None
 
         credit_market = cls.set_wealth_and_credit(
             banks=banks,
@@ -543,6 +620,7 @@ class SyntheticCountry:
             weights_by_income=weights_by_income,
             emitting_indices=emitting_industry_indices,
             emission_factors_array=emission_factors_array,
+            fuel_components=fuel_components,
         )
 
         if readers.emission_fractions is not None:
@@ -565,6 +643,28 @@ class SyntheticCountry:
             )
         else:
             emission_factors_ch4 = None
+
+        if readers.personal_income_tax_brackets is not None:
+            personal_income_tax_brackets = PersonalIncomeTaxBracketsData.from_reader(readers.personal_income_tax_brackets)
+        else:
+            personal_income_tax_brackets = None
+
+        if readers.personal_income_tax_nonrefundable_credits is not None:
+            personal_income_tax_nonrefundable_credits = PersonalIncomeTaxNonrefundableCreditsData.from_reader(
+                readers.personal_income_tax_nonrefundable_credits
+                )
+        else:
+            personal_income_tax_nonrefundable_credits = None
+
+        if readers.consumer_tax_rates is not None:
+            consumer_tax_rates = ConsumerTaxData.from_reader(readers.consumer_tax_rates)
+        else:
+            consumer_tax_rates = None
+
+        if readers.donations is not None:
+            donations = DonationData.from_reader(readers.donations)
+        else:
+            donations = None
 
         return cls(
             population=population,
@@ -594,6 +694,11 @@ class SyntheticCountry:
             firm_exo_prices=(
                 SectorExoPrices.from_reader(readers.exo_prices) if readers.exo_prices is not None else None
             ),
+            obps_data=readers.obps_can.obps_data if readers.obps_can is not None else None,
+            personal_income_tax_brackets=personal_income_tax_brackets,
+            personal_income_tax_nonrefundable_credits=personal_income_tax_nonrefundable_credits,
+            consumer_tax_rates=consumer_tax_rates,
+            donations=donations,
         )
 
     @classmethod
@@ -610,6 +715,7 @@ class SyntheticCountry:
         weights_by_income: pd.DataFrame,
         emission_factors_array: Optional[np.ndarray] = None,
         emitting_indices: Optional[np.ndarray] = None,
+        fuel_components: Optional[list[tuple[str, int, float]]] = None,
     ) -> SyntheticCreditMarket:
         """
         This function takes care of matching the different agents together and initialising the Credit
@@ -653,6 +759,7 @@ class SyntheticCountry:
             independents=independents,
             emission_factors_array=emission_factors_array,
             emitting_industry_indices=emitting_indices,
+            fuel_components=fuel_components,
         )
 
         credit_market = cls.init_credit_market(
@@ -822,6 +929,7 @@ class SyntheticCountry:
         independents: Optional[list[str]] = None,
         emission_factors_array: Optional[np.ndarray] = None,
         emitting_industry_indices: Optional[np.ndarray] = None,
+        fuel_components: Optional[list[tuple[str, int, float]]] = None,
     ):
         """
         Initialize population wealth, income, and consumption patterns.
@@ -871,7 +979,10 @@ class SyntheticCountry:
 
         if (emission_factors_array is not None) and (emitting_industry_indices is not None):
             population.add_emissions(
-                emission_factors_array, emitting_industry_indices, tau_cf=tax_data.capital_formation_tax
+                emission_factors_array,
+                emitting_industry_indices,
+                tau_cf=tax_data.capital_formation_tax,
+                fuel_components=fuel_components,
             )
 
         banks.initialise_deposits_and_loans(

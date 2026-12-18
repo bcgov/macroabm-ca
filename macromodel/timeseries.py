@@ -55,7 +55,21 @@ class TimeSeries:
         Raises:
             KeyError: If the variable doesn't exist in the time series
         """
-        return self.dicts[item]
+        # Avoid infinite recursion while pickle restores __dict__ (dicts may
+        # not exist yet when __getattr__ is consulted for attribute lookup).
+        try:
+            dicts = object.__getattribute__(self, "dicts")
+        except AttributeError as exc:
+            raise AttributeError(item) from exc
+        if item not in dicts:
+            raise AttributeError(item)
+        return dicts[item]
+
+    def __getstate__(self):
+        return {"dicts": self.dicts}
+
+    def __setstate__(self, state):
+        self.dicts = state["dicts"]
 
     def __setitem__(self, key, value):
         """Set or create a new time series with an initial value.
@@ -76,6 +90,22 @@ class TimeSeries:
             The first value in the time series
         """
         return self.dicts[item][0]
+
+    def concat(self, ts: "TimeSeries") -> "TimeSeries":
+        """Append time series with non-matching keys to this one.
+
+         Args:
+            ts (TimeSeries): time series to append
+        """
+        if not isinstance(ts, TimeSeries):
+            raise TypeError("ts must be a TimeSeries instance")
+
+        duplicate_keys = self.dicts.keys() & ts.dicts.keys()
+        if duplicate_keys:
+            raise ValueError(f"TimeSeries keys already exist: {sorted(duplicate_keys)}")
+
+        for key, values in ts.dicts.items():
+            self.dicts[key] = values.copy()
 
     def current(self, item):
         """Get the most recent value of a time series.
@@ -151,6 +181,58 @@ class TimeSeries:
                 logging.error("inhomogeneous shape", agent_name, field)
                 for i in range(len(self.historic(field))):
                     logging.error(self.historic(field)[i].shape)
+
+    def write_selective_timeseries_to_h5(self, agent_name: str, country_group: h5py.Group, variables: list[str]) -> None:
+        """Write selected time series data to an HDF5 file.
+
+        Args:
+            agent_name (str): Name of the agent (used as group name in HDF5)
+            country_group (h5py.Group): HDF5 group to write to
+            variables (list[str]): List of variables to save
+
+        Note:
+            Handles errors for inhomogeneous shapes by logging the problematic fields
+        """
+        agent_group = country_group.create_group(agent_name)
+        for field in self.get_keys():
+            if field in variables:
+                try:
+                    ts_data = np.array(self.historic(field))
+                    self.write_field_to_h5(ts_data, field, agent_group)
+                except ValueError:
+                    logging.error("inhomogeneous shape", agent_name, field)
+                    for i in range(len(self.historic(field))):
+                        logging.error(self.historic(field)[i].shape)
+
+    def write_selective_nonhomogeneous_timeseries_to_h5(self, agent_name: str, country_group: h5py.Group, variables: list[str]) -> None:
+            """Write selected nonhomogeneous time series data to an HDF5 file.
+    
+            Args:
+                agent_name (str): Name of the agent (used as group name in HDF5)
+                country_group (h5py.Group): HDF5 group to write to
+                variables (list[str]): List of variables to save
+    
+            Note:
+                Handles errors for inhomogeneous shapes that are not resolved by logging the problematic fields
+            """
+            agent_group = country_group.create_group(agent_name)
+            for field in self.get_keys():
+                if field in variables:
+                    try:
+                        ts_data = self.historic(field)
+
+                        # reshape non-homogeneous timeseries
+                        max_len = max(len(a) for a in ts_data)                      # find the longest inner list
+                        ts_padded = np.array([                                      # pad the shorter inner lists with -1
+                            np.pad(a, (0, max_len - len(a)), constant_values=-1)
+                            for a in ts_data
+                        ])
+
+                        self.write_field_to_h5(ts_padded, field, agent_group)
+                    except ValueError:
+                        logging.error("inhomogeneous shape", agent_name, field)
+                        for i in range(len(self.historic(field))):
+                            logging.error(self.historic(field)[i].shape)
 
     def write_field_to_h5(self, ts_data: np.ndarray, field: str, agent_group: h5py.Group) -> None:
         """Write a single time series field to an HDF5 file.

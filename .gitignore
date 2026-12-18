@@ -77,7 +77,7 @@ target/
 
 # Jupyter Notebook
 .ipynb_checkpoints
-*.ipynb
+# *.ipynb
 
 # IPython
 profile_default/
@@ -163,3 +163,10 @@ macro-dev/
 
 # Local validation outputs from ad hoc model runs
 local_validation/
+
+# Plots
+*.png
+
+# Simulation Outputs
+*.h5
+*.pkl

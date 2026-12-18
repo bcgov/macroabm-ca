@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the Canada provincial MacroABM workflow (equivalent to Sample_macroabm-Canada_provincial_run.ipynb).
+"""Build the provincial data pickle from raw inputs and run a basic provincial simulation (2014 data).
 
 End-to-end steps:
 1. Build the data pickle from raw inputs (skipped if the pickle already exists).
@@ -26,31 +26,63 @@ from macro_data.configuration.region import Region
 from macromodel.configurations import CountryConfiguration, SimulationConfiguration
 from macromodel.simulation import Simulation
 
-CANADIAN_PROVINCES = [
+# CANADIAN_PROVINCES = [
+#     Region.from_code("CAN_AB", "Alberta"),
+#     Region.from_code("CAN_BC", "British Columbia"),
+#     Region.from_code("CAN_MB", "Manitoba"),
+#     Region.from_code("CAN_NB", "New Brunswick"),
+#     Region.from_code("CAN_NL", "Newfoundland and Labrador"),
+#     Region.from_code("CAN_NS", "Nova Scotia"),
+#     Region.from_code("CAN_ON", "Ontario"),
+#     Region.from_code("CAN_PE", "Prince Edward Island"),
+#     Region.from_code("CAN_QC", "Quebec"),
+#     Region.from_code("CAN_SK", "Saskatchewan"),
+# ]
+
+CANADIAN_PROVINCES = [      # TODO: switch back once 10 province pickle works
+    Region.from_code("CAN_NL", "Newfoundland and Labrador"),
+    Region.from_code("CAN_PE", "Prince Edward Island"),
+    Region.from_code("CAN_NS", "Nova Scotia"),
+    Region.from_code("CAN_NB", "New Brunswick"),
+    Region.from_code("CAN_QC", "Quebec"),
+    Region.from_code("CAN_ON", "Ontario"),
+    Region.from_code("CAN_MB", "Manitoba"),
+    Region.from_code("CAN_SK", "Saskatchewan"),
     Region.from_code("CAN_AB", "Alberta"),
     Region.from_code("CAN_BC", "British Columbia"),
-    Region.from_code("CAN_MB", "Manitoba"),
-    Region.from_code("CAN_NB", "New Brunswick"),
-    Region.from_code("CAN_NL", "Newfoundland and Labrador"),
-    Region.from_code("CAN_NS", "Nova Scotia"),
-    Region.from_code("CAN_ON", "Ontario"),
-    Region.from_code("CAN_PE", "Prince Edward Island"),
-    Region.from_code("CAN_QC", "Quebec"),
-    Region.from_code("CAN_SK", "Saskatchewan"),
+    Region.from_code("CAN_YT", "Yukon"),
+    Region.from_code("CAN_NT", "Northwest Territories"),
+    Region.from_code("CAN_NU", "Nunavut"),
 ]
 
-PROVINCE_LABELS = {
-    "CAN_AB": "Alberta",
-    "CAN_BC": "British Columbia",
-    "CAN_MB": "Manitoba",
-    "CAN_NB": "New Brunswick",
-    "CAN_NL": "Newfoundland",
-    "CAN_NS": "Nova Scotia",
-    "CAN_ON": "Ontario",
-    "CAN_PE": "PEI",
-    "CAN_QC": "Quebec",
-    "CAN_SK": "Saskatchewan",
-}
+# PROVINCE_LABELS = {
+#     "CAN_AB": "Alberta",
+#     "CAN_BC": "British Columbia",
+#     "CAN_MB": "Manitoba",
+#     "CAN_NB": "New Brunswick",
+#     "CAN_NL": "Newfoundland",
+#     "CAN_NS": "Nova Scotia",
+#     "CAN_ON": "Ontario",
+#     "CAN_PE": "PEI",
+#     "CAN_QC": "Quebec",
+#     "CAN_SK": "Saskatchewan",
+# }
+
+PROVINCE_LABELS = [      # TODO: switch back once 10 province pickle works
+    "CAN_NL", "Newfoundland and Labrador",
+    "CAN_PE", "Prince Edward Island",
+    "CAN_NS", "Nova Scotia",
+    "CAN_NB", "New Brunswick",
+    "CAN_QC", "Quebec",
+    "CAN_ON", "Ontario",
+    "CAN_MB", "Manitoba",
+    "CAN_SK", "Saskatchewan",
+    "CAN_AB", "Alberta",
+    "CAN_BC", "British Columbia",
+    "CAN_YT", "Yukon",
+    "CAN_NT", "Northwest Territories",
+    "CAN_NU", "Nunavut",
+]
 
 TreeNode = Dict[str, Any]
 
@@ -111,10 +143,36 @@ def build_simulation_configuration(
     *,
     timesteps: int,
     seed: int,
+    firms_bundles: list[list[int]] | None = None,
+    use_obps_reg: bool = False,
+    obps_charge_mode: str = "markup",
+    household_bundles: list[list[int]] | None = None,
+    household_elasticity: float | None = None,
 ) -> SimulationConfiguration:
+    """Build the provincial simulation configuration.
+
+    Args:
+        n_industries: Number of industries in the disaggregated model.
+        timesteps: Total simulation timesteps.
+        seed: Random seed.
+        firms_bundles: Optional list of substitution bundles (each a list of
+            industry indices).  When provided, firms use ``BundledLeontief``
+            production with bundle-weighted input targets, so inputs within a
+            bundle are substitutable and investment arbitrages toward the cheaper
+            member.  Used by the CIMS linkage to make energy carriers
+            substitutable between CIMS milestones.  ``None`` (default) keeps the
+            legacy ``PureLeontief`` behaviour with no substitution.
+    """
     tfp_base_growth_rate = 0.001
     tfp_investment_elasticity = 0.5
-    productivity_growth_investment_effectiveness = 0.3
+    # 0.01, down from 0.3.  At 0.3 the investment-driven TFP term compounds to ~19.6%/yr
+    # (a 20x multiplier by 2035, vs Canadian MFP growth of ~0-1%/yr); since wages are
+    # multiplied by the TFP multiplier this destabilises any long CER-linkage run.  A
+    # 20-arm sweep found every setting <= 0.05 healthy and every setting >= 0.1
+    # collapsing (chaotically near 0.1); 0.01 gives TFP +0.6%/yr, a 49.6% labour share
+    # and 4.6% unemployment by 2035.  See M3-linkages
+    # docs/cer_macroabm/results_assessment_2026.md (TFP calibration sweep).
+    productivity_growth_investment_effectiveness = 0.01
     technical_coefficients_investment_effectiveness = 0.3
     diminishing_returns_factor = 0.1
     hurdle_rate = 0.01
@@ -127,11 +185,35 @@ def build_simulation_configuration(
     config = SimulationConfiguration(
         seed=seed,
         country_configurations={
-            province: CountryConfiguration.n_industry_default(n_industries=n_industries)
+            province: CountryConfiguration.n_industry_default(
+                n_industries=n_industries, firms_bundles=firms_bundles,
+                household_bundles=household_bundles,
+            )
             for province in CANADIAN_PROVINCES
         },
         t_max=timesteps,
     )
+    if household_bundles and household_elasticity is not None:
+        # n_industry_default switches households to CESHouseholdConsumption whenever a
+        # bundle is given; the elasticity is its own parameter (default 1.0).  Within a
+        # bundle the nominal budget share of good i scales as p_i^(-sigma), renormalised
+        # so the bundle's total share is unchanged: sigma = 0 reproduces the default
+        # fixed-share behaviour (quantities unit-elastic, no switching); sigma > 0 moves
+        # spending toward the cheaper carrier.
+        for province in CANADIAN_PROVINCES:
+            cons = config.country_configurations[province].households.functions.consumption
+            params = dict(cons.parameters)
+            params["elasticity_of_substitution"] = float(household_elasticity)
+            cons.parameters = params
+
+    if use_obps_reg:
+        # Canada's Output-Based Pricing System: covered sectors pay the carbon price on
+        # emissions above an output-based benchmark and are rebated below it.  Requires
+        # emissions tracking, which Country enables automatically when B05a/B05b/B05c/C19
+        # are all present -- true for the 43-industry provincial model.
+        for province in CANADIAN_PROVINCES:
+            config.country_configurations[province].use_obps_reg = True
+            config.country_configurations[province].obps_charge_mode = obps_charge_mode
 
     for province in CANADIAN_PROVINCES:
         firms = config.country_configurations[province].firms
@@ -393,7 +475,7 @@ def plot_results(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run the Canada provincial MacroABM demo (see Sample_macroabm-Canada_provincial_run.ipynb).",
+        description="Build the provincial data pickle from raw data and run a basic provincial simulation.",
     )
     parser.add_argument(
         "--input-path",

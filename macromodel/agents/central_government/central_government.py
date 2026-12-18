@@ -13,7 +13,7 @@ The central government plays a crucial role in:
 - Public finance management
 """
 
-from typing import Any
+from typing import Any, Optional
 
 import h5py
 import numpy as np
@@ -28,6 +28,9 @@ from macromodel.agents.individuals.individual_properties import ActivityStatus
 from macromodel.configurations import CentralGovernmentConfiguration
 from macromodel.timeseries import TimeSeries
 from macromodel.util.function_mapping import functions_from_model, update_functions
+
+from macromodel.policy.personal_income_tax import PersonalIncomeTax
+from macromodel.policy.consumer_tax import ConsumerTax
 
 
 class CentralGovernment(Agent):
@@ -93,6 +96,7 @@ class CentralGovernment(Agent):
         tax_data: TaxData,
         number_of_unemployed_individuals: int,
         taxes_net_subsidies: np.ndarray,
+        consumer_tax: Optional[ConsumerTax] = None,
     ):
         """Create a Central Government instance from pickled data.
 
@@ -111,6 +115,7 @@ class CentralGovernment(Agent):
             tax_data (TaxData): Historical tax rate data
             number_of_unemployed_individuals (int): Count of unemployed
             taxes_net_subsidies (np.ndarray): Net tax rates by sector
+            consumer_tax (Optional[ConsumerTax]): Consumer tax policy
 
         Returns:
             CentralGovernment: Initialized government agent
@@ -135,6 +140,7 @@ class CentralGovernment(Agent):
         ts = create_central_government_timeseries(
             data=data,
             number_of_unemployed_individuals=number_of_unemployed_individuals,
+            consumer_tax=consumer_tax,
         )
 
         return cls(
@@ -221,6 +227,8 @@ class CentralGovernment(Agent):
     def distribute_unemployment_benefits_to_individuals(
         self,
         current_individual_activity_status: np.ndarray,
+        use_extended_PIT: bool,
+        personal_income_tax_policy: PersonalIncomeTax,
     ) -> np.ndarray:
         """Distribute unemployment benefits to eligible individuals.
 
@@ -230,15 +238,28 @@ class CentralGovernment(Agent):
         Args:
             current_individual_activity_status (np.ndarray): Activity status
                 for each individual
+            use_extended_PIT (bool): Toggle for new personal income tax feature
+            personal_income_tax_policy (PersonalIncomeTax): Personal income tax policy
 
         Returns:
-            np.ndarray: Unemployment benefits by individual (zero for employed)
+            tuple[np.ndarray, np.ndarray]: 
+                            Unemployment benefits by individual (zero for employed), 
+                            tax owed
         """
         unemployment_benefits = np.zeros(current_individual_activity_status.shape)
         unemployment_benefits[current_individual_activity_status == ActivityStatus.UNEMPLOYED] = self.ts.current(
             "unemployment_benefits_by_individual"
         )[0]
-        return unemployment_benefits.astype(float)
+        unemployment_benefits_gross = unemployment_benefits.astype(float)
+        
+        if use_extended_PIT:
+            personal_income_tax_paid_unemployment = personal_income_tax_policy.compute_withhold(unemployment_benefits_gross)
+            unemployment_benefits_net = unemployment_benefits_gross - personal_income_tax_paid_unemployment
+        else:
+            personal_income_tax_paid_unemployment = np.zeros(current_individual_activity_status.shape)  # Not collected in original implementation
+            unemployment_benefits_net = unemployment_benefits_gross
+
+        return unemployment_benefits_net, personal_income_tax_paid_unemployment
 
     def compute_taxes(
         self,
@@ -247,6 +268,7 @@ class CentralGovernment(Agent):
         current_income_financial_assets: np.ndarray,
         current_ind_activity: np.ndarray,
         current_ind_realised_cons: np.ndarray,
+        current_ind_consumption_by_good: np.ndarray,
         current_bank_profits: np.ndarray,
         current_firm_production: np.ndarray,
         current_firm_price: np.ndarray,
@@ -255,6 +277,13 @@ class CentralGovernment(Agent):
         current_household_new_real_wealth: np.ndarray,
         taxes_less_subsidies_rates: np.ndarray,
         current_total_exports: float,
+        use_extended_PIT: bool,
+        use_extended_consumption_tax: bool,
+        individuals_personal_income_tax_paid: np.ndarray,
+        individuals_personal_income_tax_adjustment: np.ndarray,
+        firm_consumer_tax_paid: np.ndarray,
+        tau_vat: np.ndarray,
+        extra_production_taxes: float = 0.0,
     ) -> None:
         """Calculate all tax revenues for the current period.
 
@@ -270,6 +299,7 @@ class CentralGovernment(Agent):
             current_income_financial_assets (np.ndarray): Financial income
             current_ind_activity (np.ndarray): Individual activity status
             current_ind_realised_cons (np.ndarray): Consumption levels
+            current_ind_consumption_by_good (np.ndarray): Consumption by good levels
             current_bank_profits (np.ndarray): Bank profits
             current_firm_production (np.ndarray): Firm production
             current_firm_price (np.ndarray): Product prices
@@ -278,14 +308,34 @@ class CentralGovernment(Agent):
             current_household_new_real_wealth (np.ndarray): New wealth
             taxes_less_subsidies_rates (np.ndarray): Net tax rates
             current_total_exports (float): Total exports
+            use_extended_PIT (bool): Toggle for new personal income tax feature
+            use_extended_consumption_tax (bool): Toggle for new consumption tax feature
+            individuals_personal_income_tax_paid (np.ndarray): Amount individuals paid for personal income tax
+            individuals_personal_income_tax_adjustment (np.ndarray): Amount that reconciles amount 
+                            paid for personal income tax with amount owed
+            firm_consumer_tax_paid (np.ndarray): Amount firms paid for intermediate consumption tax
+            tau_vat (np.ndarray): Value added tax rate
         """
-        # Taxes on production
+        debug = False   # Diagnostic
+        
+        # Taxes on production (plus any extra production-tax cash the policies levy on
+        # firms this period, e.g. the OBPS charge in "cash" mode, so it is revenue here
+        # exactly as it is a cost on the firms' side).
         self.ts.taxes_production.append(
-            [np.sum(taxes_less_subsidies_rates[current_firm_industries] * current_firm_production * current_firm_price)]
+            [np.sum(taxes_less_subsidies_rates[current_firm_industries] * current_firm_production * current_firm_price)
+             + float(extra_production_taxes)]
         )
 
-        # Value-added taxes
-        self.ts.taxes_vat.append([self.states["Value-added Tax"] * np.sum(current_ind_realised_cons)])
+        # Household consumption taxes
+        if use_extended_consumption_tax:
+            self.ts.taxes_vat.append(tau_vat * current_ind_consumption_by_good.sum(axis=0))
+        else:
+            self.ts.taxes_vat.append([tau_vat * np.sum(current_ind_realised_cons)])
+        # Firm consumption taxes
+        if use_extended_consumption_tax:
+            self.ts.taxes_firm_vat.append(firm_consumer_tax_paid)
+        else:
+            self.ts.taxes_firm_vat.append([0])        # Original implementation did not apply to firms
 
         # Taxes on capital formation
         self.ts.taxes_cf.append(
@@ -303,24 +353,51 @@ class CentralGovernment(Agent):
         # Taxes on exports
         self.ts.taxes_exports.append([self.states["Export Tax"] * current_total_exports])
 
-        # Total wages of employed individuals
-        tot_wages_employed_ind = np.sum([current_ind_employee_income[current_ind_activity == ActivityStatus.EMPLOYED]])
-
         # Taxes on income
-        self.ts.taxes_income.append(
-            [
+        if use_extended_PIT:
+            # TODO: Update to include rental and financial income once functional
+            # TODO: Update to include self.states["Employee Social Insurance Tax"]
+            current_ind_employee_income_reconciled = (
+                current_ind_employee_income
+                - individuals_personal_income_tax_adjustment
+            )
+            individuals_personal_income_tax_paid_reconciled = (
+                        individuals_personal_income_tax_paid
+                        + individuals_personal_income_tax_adjustment
+                    )
+            tot_wages_employed_ind = np.sum([current_ind_employee_income_reconciled[current_ind_activity == ActivityStatus.EMPLOYED]])
+            
+            # NOTE: Includes employment, unemployment, and rental income (TODO: add investment)
+            taxes_income_final = [np.sum(individuals_personal_income_tax_paid_reconciled)]
+        else:
+            # Total wages of employed individuals
+            # NOTE: tot_wages_employed_ind does NOT include unemployment and rental income
+            tot_wages_employed_ind = np.sum([current_ind_employee_income[current_ind_activity == ActivityStatus.EMPLOYED]])
+
+            taxes_income_final = [
                 self.states["Income Tax"] * (1 - self.states["Employee Social Insurance Tax"]) * tot_wages_employed_ind
                 + self.states["Income Tax"] * current_total_rent_paid
                 + self.states["Income Tax"] * current_income_financial_assets.sum(),
             ]
-        )
-        self.ts.taxes_rental_income.append([self.states["Income Tax"] * current_total_rent_paid])
+
+        if debug and use_extended_PIT:
+            tot_wages_employed_ind = np.sum([current_ind_employee_income[current_ind_activity == ActivityStatus.EMPLOYED]])
+            a = np.sum(individuals_personal_income_tax_paid)
+            b = (
+                self.states["Income Tax"] * (1 - self.states["Employee Social Insurance Tax"]) * tot_wages_employed_ind
+                + self.states["Income Tax"] * current_total_rent_paid
+                + self.states["Income Tax"] * current_income_financial_assets.sum()
+            )
+            percent_difference = (np.abs(a - b) / ((a + b) / 2) * 100)
+            print(f"\t\ttaxes_income (new pipeline): ${a:,.2f}")
+            print(f"\t\ttaxes_income (old pipeline): ${b:,.2f}")
+            print(f"\t\tpercent_difference: {percent_difference:.2f}%") 
+            
+        self.ts.taxes_income.append(taxes_income_final)
+        self.ts.taxes_rental_income.append([self.states["Income Tax"] * current_total_rent_paid])       # TODO: update to use brackets
 
         # Taxes on employer social insurance
         self.ts.taxes_employer_si.append([self.states["Employer Social Insurance Tax"] * tot_wages_employed_ind])
-
-        # Taxes on employee social insurance
-        self.ts.taxes_employee_si.append([self.states["Employee Social Insurance Tax"] * tot_wages_employed_ind])
 
     def compute_taxes_on_products(self) -> float:
         """Calculate total taxes on products and production.
@@ -335,11 +412,12 @@ class CentralGovernment(Agent):
             float: Total tax revenue from products and production
         """
         return (
-            self.ts.current("taxes_production")[0]
-            + self.ts.current("taxes_vat")[0]
-            + self.ts.current("taxes_cf")[0]
-            + self.ts.current("taxes_exports")[0]
-        )
+                self.ts.current("taxes_production")[0]
+                + np.sum(self.ts.current("taxes_vat"))
+                + np.sum(self.ts.current("taxes_firm_vat"))
+                + self.ts.current("taxes_cf")[0]
+                + self.ts.current("taxes_exports")[0]
+            )
 
     def compute_revenue(
         self,
@@ -361,7 +439,8 @@ class CentralGovernment(Agent):
         self.ts.total_rent_received.append([household_rent_paid_to_government])
         return (
             self.ts.current("taxes_production")[0]
-            + self.ts.current("taxes_vat")[0]
+            + np.sum(self.ts.current("taxes_vat"))
+            + np.sum(self.ts.current("taxes_firm_vat"))
             + self.ts.current("taxes_cf")[0]
             + self.ts.current("taxes_corporate_income")[0]
             + self.ts.current("taxes_exports")[0]
