@@ -122,6 +122,7 @@ def build(data: DataWrapper, *, end_year: int = 2030, user_settings: dict, **cha
     ``changes`` override ``BASELINE`` (any keyword of
     ``scenarios.run_cims_linkage.build_simulation``).
     """
+    # print(f"Simulation Seed: {user_settings['seed']}")
     settings = {**user_settings, **changes}
     timesteps = (end_year - START_YEAR + 1) * STEPS_PER_YEAR
     print(f"Total timesteps {timesteps}")
