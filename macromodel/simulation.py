@@ -305,10 +305,8 @@ class Simulation:
         Args:
             t (int): Current timestep index (0-indexed), used for logging/debugging
         """
-        print(f"t: {t}, timestep: {self.timestep}")
+        print(f"t: {t}, timestep: {self.timestep}") #ts: {self.ts.current("timesteps")}")
         debug = False
-
-        self.ts.timesteps.append(np.array([self.timestep.year, self.timestep.month]))   # Store timestep timeseries
 
         # Execute pre-hooks before any iteration logic
         self.run_prehooks(self.timestep.year, self.timestep.month)
@@ -446,6 +444,7 @@ class Simulation:
 
         # Next month
         self.timestep.step()
+        self.ts.timesteps.append(np.array([self.timestep.year, self.timestep.month]))   # Store timestep timeseries
 
     @property
     def aggregate_nominal_production(self) -> float:
